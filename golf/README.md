@@ -88,6 +88,15 @@ erDiagram
 
 ## Roles
 
+On the tee sheet, select a day and use **Add course note** or **Edit course note** (staff only)
+to publish a banner such as “Walking only today.” Everyone sees it for that date, including in
+booking, joining and moving a group. Save an empty note to remove it. Notes are advisories and
+do not cancel cart reservations or block new ones.
+
+**Newport, Oregon · Weather & daylight** shows Newport airport observations and the local National
+Weather Service forecast. Estimated sunrise, sunset and daylight length are for the selected tee
+sheet date, in Pacific time. Booking does not wait for weather requests.
+
 The tee sheet opens in Classic. Select **Modern** for an inline month calendar beside the schedule
 on wide screens, or above it on phones. The layout choice stays on this device. Both layouts have
 time shortcuts on the left; tapping one moves to a slot without opening a booking.

@@ -533,8 +533,45 @@
     });
   }
 
+  const pacificClock = (iso) => new Date(iso).toLocaleTimeString(undefined, {
+    timeZone: "America/Los_Angeles", hour: "numeric", minute: "2-digit",
+  });
+  let outlook, outlookRequest, outlookExpires = 0;
+  function renderOutlook(data) {
+    const obs = data?.observation;
+    const stamp = obs && new Date(obs.at);
+    const recent = stamp && Date.now() - stamp.getTime() < 3 * 3600000;
+    const periods = data?.forecast?.filter((p) => Date.parse(p.end) > Date.now()) || [];
+    return `<p>${obs ? `<b>${recent ? "Current conditions" : "Last observation"}</b> · ${esc(obs.description || "Conditions not reported")}${obs.fahrenheit == null ? "" : ` · ${esc(obs.fahrenheit)}°F`}
+      <small> · Newport airport, ${esc(stamp.toLocaleString(undefined, {timeZone: "America/Los_Angeles", month: "short", day: "numeric", hour: "numeric", minute: "2-digit"}))} PT</small>` : "Current conditions unavailable."}</p>
+      <h3>Forecast</h3>${periods.length ? `<ul class="golf-forecast">${periods.map((p) => `<li><b>${esc(p.name)}</b>
+        <span>${esc(p.temperature)}°${esc(p.unit)} · ${esc(p.summary)}</span></li>`).join("")}</ul>` : "<p>Forecast unavailable.</p>"}
+      <a href="https://forecast.weather.gov/MapClick.php?lat=44.6368&amp;lon=-124.0535">National Weather Service forecast</a>`;
+  }
+
+  function refreshOutlook() {
+    const target = $("#golf-weather", main);
+    if (Date.now() < outlookExpires) { target.innerHTML = renderOutlook(outlook); return; }
+    if (!outlookRequest) {
+      outlookRequest = fetch("/api/golf/weather", { credentials: "omit" }).then((response) => {
+        if (!response.ok) throw new Error(`Weather request failed (${response.status})`);
+        return response.json();
+      }).then((data) => {
+        outlook = data;
+        outlookExpires = Date.now() + (data.observation && data.forecast ? 900000 : 60000);
+      }).catch((error) => {
+        console.warn("Newport weather unavailable:", error);
+        outlook = null;
+        outlookExpires = Date.now() + 60000;
+      }).finally(() => { outlookRequest = null; });
+    }
+    outlookRequest.then(() => { if (target.isConnected) target.innerHTML = renderOutlook(outlook); });
+  }
+
   function renderTee() {
     const sheet = state.sheet;
+    const weatherOpen = $("#course-outlook", main)?.open;
+    const light = sheet.daylight;
     const sellExpanded = $("#tee-sell-button", main)?.getAttribute("aria-expanded") === "true";
     const modern = state.layout === "modern";
     main.dataset.layout = state.layout;
@@ -550,7 +587,15 @@
           ${button(icon("refresh"), "refresh", { label: "Refresh" }, "icon")}
         </div>
       </div>
+      ${courseBanner(sheet)}
+      ${isStaff() ? button(sheet.course_note ? "Edit course note" : "Add course note", "course-note", {}, "quiet") : ""}
       ${isStaff() ? `<section class="card tee-shop" id="tee-shop" aria-label="Sell and pay" ${sellExpanded ? "" : "hidden"}>${sellTiles()}</section>` : ""}
+      <details class="course-outlook" id="course-outlook" ${weatherOpen ? "open" : ""}>
+        <summary>Newport, Oregon · Weather &amp; daylight</summary>
+        ${light ? `<p><b>${esc(fmtDate(sheet.date))} daylight</b> · Sunrise ${esc(pacificClock(light.rise))} · Sunset ${esc(pacificClock(light.set))} PT
+          · ${Math.floor(light.minutes / 60)}h ${light.minutes % 60}m of daylight (estimated)</p>` : ""}
+        <div id="golf-weather"><p>Loading Newport weather…</p></div>
+      </details>
       <div class="layout-switch" role="group" aria-label="Tee sheet layout">${["classic", "modern"].map((layout) =>
         `<button class="btn" type="button" data-action="layout" data-layout="${layout}" aria-pressed="${layout === state.layout}">${layout === "classic" ? "Classic" : "Modern"}</button>`).join("")}</div>
       <div class="${modern ? "workspace" : ""}">
@@ -566,6 +611,9 @@
         ${hourJumps(sheet)}
         <ol class="slots" aria-label="Tee times">${sheet.slots.map(renderSlot).join("")}</ol>
       </div></div></div>`;
+    const outlookPanel = $("#course-outlook", main);
+    if (outlookPanel.open) refreshOutlook();
+    outlookPanel.addEventListener("toggle", () => { if (outlookPanel.isConnected && outlookPanel.open) refreshOutlook(); });
     $(".day[aria-current]", main)?.scrollIntoView({ block: "nearest", inline: "center" });
     if (sheet.date === sheet.today && state.scrolledFor !== sheet.date) {
       state.scrolledFor = sheet.date;
@@ -658,6 +706,24 @@
     return `${fmtDay(state.sheet.date, "long")} · ${fmtSlot(slot.time)}`;
   }
 
+  function courseBanner(sheet) {
+    return sheet.course_note ? `<aside class="course-note" aria-label="Course notice">
+      <strong>Course note · ${esc(fmtDate(sheet.date))}</strong><p>${esc(sheet.course_note)}</p></aside>` : "";
+  }
+
+  function editCourseNote() {
+    const sheet = state.sheet;
+    openSheet({ title: "Course note", submit: "Save note", body: `
+      <label class="field"><span class="label">Public notice for ${esc(fmtDate(sheet.date))}</span>
+      <textarea name="note" maxlength="500" placeholder="Walking only today due to wet fairways.">${esc(sheet.course_note || "")}</textarea></label>
+      <p class="hint">Shown to everyone booking this day. Leave blank to remove. A note does not change cart availability.</p>`,
+      onSubmit: async (form) => {
+        await api(`/course-notes/${sheet.date}`, { method: "PUT", body: { note: form.elements.note.value } });
+        await reload();
+        toast("Course note saved");
+      } });
+  }
+
   function cartAvailability(slot) {
     return `<p class="hint">${plural(slot.carts_free, "cart")} free for the full round. Estimated return for this tee time: ${esc(fmtWhen(slot.cart_due))}.${slot.next_cart_return ? ` Next expected return from a group out at this tee time: ${esc(fmtWhen(slot.next_cart_return))}.` : ""}</p>`;
   }
@@ -671,6 +737,7 @@
       context: { captain: null, maxRows: 4, cartsFree: slot.carts_free },
       body: `
         <p class="lede">${esc(whenText(slot))}</p>
+        ${courseBanner(state.sheet)}
         ${staff ? `${pickerField("captain", "Booking for (leave empty to book for yourself)")}<p class="hint" id="captain-note">Booking for: you</p>` : ""}
         <div class="field"><span class="label" id="size-label">Players</span>${choiceSeg("party-size", countOptions(4), 1, "size-label", "party-size")}</div>
         <div class="field"><span class="label" id="riding-label">Riding carts</span>${choiceSeg("riding", ridingOptions(Math.min(1, slot.carts_free)), 0, "riding-label")}${cartAvailability(slot)}</div>
@@ -717,6 +784,7 @@
       context: { maxRows: room, staffAdd },
       body: `
         <p class="lede">${esc(whenText(slot))}</p>
+        ${courseBanner(state.sheet)}
         <div class="field"><span class="label" id="size-label">${staffAdd ? "Players to add" : "How many of you, including you?"}</span>
           ${choiceSeg("party-size", countOptions(room), 1, "size-label", "party-size")}</div>
         <div class="party" id="party">${staffAdd ? partyRow({ kind: "guest", removable: false }) : partyRow({ kind: "me", name: `${state.user.full_name} (you)`, removable: false })}</div>
@@ -804,6 +872,7 @@
     openSheet({ title: "Move this group", submit: "Move group",
       body: `<p>Move everyone and their rentals from <b>${esc(whenText(slot))}</b>.</p>
         <label class="field">New day<input type="date" name="day" min="${state.today}" value="${state.sheet.date}"></label>
+        <div id="move-course-note"></div>
         <label class="field">Open tee time<select name="time"></select></label>`,
       onSubmit: async (form) => {
         if (!form.elements.time.value) throw new Error("Choose an open tee time.");
@@ -814,6 +883,7 @@
       } });
     const { day, time } = sheetForm.elements;
     function showTimes(sheet) {
+      $("#move-course-note", sheetForm).innerHTML = courseBanner(sheet);
       const slots = sheet.slots.filter((s) => s.bookable && !s.past);
       time.innerHTML = `<option value="">${slots.length ? "Choose a tee time" : "No open times on this day"}</option>` +
         slots.map((s) => `<option value="${s.time}">${esc(fmtSlot(s.time))}</option>`).join("");
@@ -821,6 +891,7 @@
     showTimes(state.sheet);
     day.addEventListener("change", async () => {
       const date = day.value;
+      $("#move-course-note", sheetForm).replaceChildren();
       time.innerHTML = '<option value="">Choose a day</option>';
       if (!date) return;
       try {
@@ -1665,6 +1736,7 @@
 
   // ---------------------------------------------------------------- actions
   const ACTIONS = {
+    "course-note": () => editCourseNote(),
     "move-booking": (d) => openMove(d.booking),
     "booking-phone": (d) => editBookingPhone(d.booking),
     sell: () => openSell(),

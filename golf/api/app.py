@@ -19,6 +19,7 @@ import psycopg
 
 import domain
 import service
+import weather
 from domain import RuleError
 from service import ApiError
 
@@ -157,9 +158,18 @@ def put_me(req, conn, user):
 
 # --------------------------------------------------------------------------- tee sheet
 
+@route("GET", "/weather")
+def get_weather(req, conn, user):
+    return weather.outlook()
+
 @route("GET", "/tee-sheet")
 def get_tee_sheet(req, conn, user):
     return service.tee_sheet(conn, user, req.query.get("date", ""))
+
+
+@route("PUT", r"/course-notes/(\d{4}-\d{2}-\d{2})", "staff")
+def put_course_note(req, conn, user, day):
+    return service.save_course_note(conn, day, req.body())
 
 
 @route("POST", "/bookings", "user")
