@@ -1,11 +1,13 @@
 /* Service worker for the golf PWA: keeps the app shell available offline so the installed app
    always opens. API calls (/api/golf/*) are never cached; the tee sheet is always live. */
-const VERSION = "golf-shell-v11";
+const release = new URL(self.location.href).searchParams.get("v");
+const VERSION = `golf-shell-${release ? `v${release}` : "legacy"}`;
+const versioned = (path) => release ? `${path}?v=${encodeURIComponent(release)}` : path;
 const SHELL = [
   "/golf/",
-  "/golf/theme.js",
-  "/golf/style.css",
-  "/golf/app.js",
+  versioned("/golf/theme.js"),
+  versioned("/golf/style.css"),
+  versioned("/golf/app.js"),
   "/golf/manifest.webmanifest",
   "/assets/fonts/Inter-Variable.woff2",
   "/golf/icons/icon.svg",
@@ -16,7 +18,9 @@ const SHELL = [
 ];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(VERSION).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(VERSION)
+    .then((cache) => cache.addAll(SHELL.map((url) => new Request(url, { cache: "reload" }))))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (event) => {
@@ -43,7 +47,7 @@ self.addEventListener("fetch", (event) => {
       }
       return response;
     } catch (error) {
-      const cached = await cache.match(request.mode === "navigate" ? "/golf/" : request, { ignoreSearch: true });
+      const cached = await cache.match(request.mode === "navigate" ? "/golf/" : request);
       if (cached) return cached;
       throw error;
     }

@@ -1958,7 +1958,9 @@
   });
 
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/golf/sw.js", { scope: "/golf/" }).catch(() => {});
+    const release = new URL(document.currentScript.src).search;
+    navigator.serviceWorker.register(`/golf/sw.js${release}`, { scope: "/golf/", updateViaCache: "none" })
+      .catch((error) => console.warn("Golf offline shell could not be registered:", error));
   }
 
   boot();

@@ -238,5 +238,8 @@ GOLF_DATABASE_URL=postgresql://postgres:golf@127.0.0.1:55432/postgres GOLF_BOOTS
   python golf/api/devserver.py
 ```
 
-When you change files in `public/golf/`, bump `VERSION` in `sw.js` so installed apps refresh their offline copy.
+When changing the golf shell, bump the three `?v=` values together in `public/golf/index.html`.
+The HTML is revalidated; the release URLs bypass older cached scripts and styles. The app registers
+the worker with the same version, and the worker precaches those exact URLs for offline use.
+Reload an open tab after deployment; the app doesn't automatically interrupt a booking or checkout.
 New database changes go in a new numbered file in `golf/api/migrations/`; never edit one that has been deployed.

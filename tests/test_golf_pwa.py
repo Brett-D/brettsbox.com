@@ -22,6 +22,15 @@ def png_size(path: Path) -> tuple[int, int]:
 
 
 class InstallableApp(unittest.TestCase):
+    def test_release_urls_match_for_the_page_and_offline_shell(self):
+        html = (GOLF / "index.html").read_text()
+        assets = re.findall(r'(?:href|src)="(/golf/(?:app\.js|theme\.js|style\.css))\?v=(\d+)"', html)
+        self.assertEqual({name for name, _ in assets}, {"/golf/app.js", "/golf/theme.js", "/golf/style.css"})
+        self.assertEqual(len({version for _, version in assets}), 1)
+        worker = (GOLF / "sw.js").read_text()
+        for name, _ in assets:
+            self.assertIn(f'versioned("{name}")', worker)
+
     def test_manifest_is_a_standalone_app_with_png_icons(self):
         manifest = json.loads((GOLF / "manifest.webmanifest").read_text(encoding="utf-8"))
         self.assertEqual((manifest["start_url"], manifest["scope"], manifest["display"]), ("/golf/", "/golf/", "standalone"))
