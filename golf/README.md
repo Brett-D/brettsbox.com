@@ -94,11 +94,16 @@ booking, joining and moving a group. Save an empty note to remove it. Notes are 
 do not cancel cart reservations or block new ones.
 
 A slim **weather strip** sits just under the top bar on every tab: current Newport airport conditions,
-small tiles for the next several National Weather Service forecast periods (icon, temperature, rain
-chance), and today’s sunrise, sunset and daylight left (or time until sunrise). It scrolls sideways on
-phones. Tap the first tile for the full panel with wind details and, on the tee sheet, a **Sunshine**
-arc for the selected date. Times are Pacific and estimated. The tee sheet itself starts right under
-the strip, with a compact title row.
+a small **sun tile** (a mini sky showing where the sun is between sunrise and sunset, with both times
+and the daylight left or time until sunrise), then the next 12 hours from the National Weather Service
+hourly forecast (icon, temperature, rain chance). It scrolls sideways on phones. Tap any tile for the
+full panel: current conditions with wind, the next 24 hours, the 7-day forecast and a larger
+**Sunshine** arc (for the selected date on the tee sheet, otherwise today). If the hourly feed is
+unavailable, the strip falls back to the 12-hour forecast periods. Times are Pacific and estimated.
+The server fetches the three weather feeds in parallel, tries IPv4 before IPv6, and caches each for
+15 minutes. After that it keeps answering with the last good data while it refreshes in the background
+(for up to six hours if the weather service is down), so a slow weather service never holds up the app.
+The tee sheet itself starts right under the strip, with a compact title row.
 The illustrations are inline SVG, so the strict CSP still allows only same-site images.
 Booking does not wait for weather requests; an outage shows a short notice instead.
 
@@ -270,7 +275,7 @@ GOLF_DATABASE_URL=postgresql://postgres:golf@127.0.0.1:55432/postgres GOLF_BOOTS
 ```
 
 When changing the golf shell, bump the three `?v=` values together in `public/golf/index.html`.
-That number is also the version shown at the bottom of every page (“Tee Sheet · Version 20”), so
+That number is also the version shown at the bottom of every page (“Tee Sheet · Version 21”), so
 staff can confirm which release a device is running after a reload.
 The HTML is revalidated; the release URLs bypass older cached scripts and styles. The app registers
 the worker with the same version, and the worker precaches those exact URLs for offline use.

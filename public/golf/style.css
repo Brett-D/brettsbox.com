@@ -264,6 +264,17 @@ button.cond-now {
 .cond-now .wx-icon svg { width: 36px; height: 36px; }
 .cond-now:active { transform: scale(0.97); }
 .cond-gap { flex: none; width: 1px; margin: 6px 2px; background: var(--outline-soft); }
+.cond-tile[data-action] { cursor: pointer; }
+div.cond-tile[data-action]:active { transform: scale(0.97); }
+.cond-sun { min-width: 168px; padding: 4px 10px 6px; gap: 0; }
+.mini-arc { display: block; width: 120px; height: 40px; overflow: visible; }
+.mini-arc .sun-track { stroke-width: 2; stroke-dasharray: 3 4; }
+.mini-arc .sun-done { stroke-width: 3; }
+.mini-arc .sun-horizon { stroke-width: 1; }
+.wx-sun.is-down circle { opacity: 0.4; filter: none; }
+.mini-arc .wx-sun:not(.is-down) circle { filter: drop-shadow(0 0 4px rgb(255 197 61 / 75%)); }
+.mini-times { display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; gap: 6px; width: 100%; font-size: 11px; color: var(--on-variant); font-weight: 650; }
+.mini-times b { font-size: 11px; color: var(--on-surface); }
 .topbar-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 .topbar .btn { background: var(--surface-2); border-color: transparent; }
 .topbar .btn svg { width: 22px; height: 22px; }
