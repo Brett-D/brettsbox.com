@@ -667,9 +667,9 @@
         <p class="lede">${esc(whenText(slot))}</p>
         ${staff ? `${pickerField("captain", "Booking for (leave empty to book for yourself)")}<p class="hint" id="captain-note">Booking for: you</p>` : ""}
         <div class="field"><span class="label" id="size-label">Players</span>${choiceSeg("party-size", countOptions(4), 1, "size-label", "party-size")}</div>
+        <div class="field"><span class="label" id="riding-label">Riding carts</span>${choiceSeg("riding", ridingOptions(1), 0, "riding-label")}</div>
         <div class="party" id="party">${partyRow({ kind: "me", name: staff ? "Lead player" : `${state.user.full_name} (you)`, removable: false })}</div>
         ${staff ? `<div class="row">${button(`${icon("plus")}Add from player list`, "add-known", {}, "tonal")}</div>` : ""}
-        <div class="field"><span class="label" id="riding-label">Riding carts</span>${choiceSeg("riding", ridingOptions(1), 0, "riding-label")}</div>
         <p class="hint">Each player can choose rental clubs and a pull cart. Rentals are held from the tee time for ${esc(roundLength())}.</p>`,
       submit: "Book tee time",
       onSubmit: async (form) => {
@@ -904,7 +904,7 @@
     return `<ul class="history">${items.map((item) => `<li>
       <time datetime="${esc(item.occurred_at)}">${esc(fmtStamp(item.occurred_at))}</time>
       <span>${esc(item.description)}</span>
-      ${item.billing_status === "unbilled" ? '<span class="pill warn">Unbilled</span>' : item.billing_status === "covered" ? '<span class="pill good">Covered</span>' : "<span></span>"}
+      ${item.billing_status === "unbilled" ? '<span class="pill warn">Unbilled</span>' : item.billing_status === "paid" ? '<span class="pill good">Paid</span>' : item.billing_status === "covered" ? '<span class="pill good">Covered</span>' : "<span></span>"}
     </li>`).join("")}</ul>`;
   }
 
@@ -1111,10 +1111,40 @@
   // ---------------------------------------------------------------- pro shop (staff)
   async function openSell() {
     state.products = (await api("/products")).products;
-    openSheet({ title: "Record a sale", body: `<div class="sheet-actions">${[
-      ["merchandise", "Merchandise"], ["punch_card", "Punch card"], ["membership", "Membership"], ["range_bucket", "Bucket of balls"],
-    ].map(([kind, label]) => button(label, "sell-kind", { kind }, "tonal")).join("")}</div>
-      <p class="hint">Records items at their catalog price. No payment is taken here.</p>` });
+    openSheet({ title: "Sell & pay", body: `<div class="sell-tiles">${[
+      ["merchandise", "Merchandise", "counter"], ["punch_card", "Punch cards", "tee"],
+      ["membership", "Memberships", "players"], ["range_bucket", "Range balls", "clubs"],
+    ].map(([kind, label, glyph]) => button(`${icon(glyph)}<b>${label}</b>`, "sell-kind", { kind }, "shop-tile")).join("")}
+      ${button(`${icon("check")}<b>Pay</b><small>Record a payment already received</small>`, "pay-list", {}, "shop-tile pay-tile")}
+      </div>` });
+  }
+
+  async function openPay(before = "") {
+    const { sales, more } = await api(`/unpaid-sales${before ? `?before=${encodeURIComponent(before)}` : ""}`);
+    openSheet({ title: "Choose an unpaid sale", context: { sales }, body: `
+      <p class="hint">Select the shop sale you received payment for. Only priced, unpaid sales appear here.</p>
+      <div class="list">${sales.map((s) => `<button type="button" class="list-item" data-action="pay-sale" data-id="${s.id}">
+        <span><strong>#${s.id} · ${esc(s.description)}</strong><small>${esc(s.full_name || "Walk-in")} · ${esc(fmtStamp(s.occurred_at))}</small></span>
+        <b>${esc(money(s.total_cents))}</b></button>`).join("") || '<p class="empty">No unpaid shop sales here.</p>'}</div>
+      ${more ? button("Older unpaid sales", "pay-list", { before: sales[sales.length - 1].id }, "tonal") : ""}
+      ${before ? button("Newest sales", "pay-list", {}, "quiet") : ""}` });
+  }
+
+  function confirmPayment(id) {
+    const sale = sheetState.sales.find((s) => s.id === Number(id));
+    openSheet({ title: "Record payment received", submit: "Confirm payment received", body: `
+      <p><b>${esc(money(sale.total_cents))}</b> · Sale #${sale.id} · ${esc(sale.description)}</p>
+      <p>${esc(sale.full_name || "Walk-in")} · ${esc(fmtStamp(sale.occurred_at))}</p>
+      <label class="field"><span class="label">How was the full amount paid?</span><select name="method">
+        <option value="">Choose method</option><option value="cash">Cash received</option>
+        <option value="terminal">Approved on external card terminal</option></select></label>
+      <p class="hint">This only updates the sale record. It does not charge a card or contact Square.</p>`,
+      onSubmit: async (form) => {
+        const method = form.elements.method.value;
+        if (!method) throw new Error("Choose how payment was received.");
+        await api(`/shop-sales/${sale.id}/settle`, { method: "POST", body: { method } });
+        toast(`Sale #${sale.id} marked paid`);
+      } });
   }
 
   function openSaleKind(kind) {
@@ -1528,6 +1558,8 @@
   // ---------------------------------------------------------------- actions
   const ACTIONS = {
     sell: () => openSell(),
+    "pay-list": (d) => openPay(d.before),
+    "pay-sale": (d) => confirmPayment(d.id),
     "sell-kind": (d) => openSaleKind(d.kind),
     "sales-period": (d) => { state.salesDays = Number(d.days); return route(); },
     "sales-metric": (d) => { state.salesMetric = d.metric; renderSales(); },

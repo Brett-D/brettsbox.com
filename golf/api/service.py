@@ -1340,6 +1340,31 @@ def sell_merchandise(conn, user: dict, payload: dict) -> dict:
         return {"sale_id": sale_id, "total_cents": quantity * product["price_cents"]}
 
 
+PAYABLE_SHOP_SALE = """billing_status = 'unbilled' AND unit_price_cents > 0 AND quantity > 0
+                       AND kind IN ('merchandise', 'range_bucket', 'pass_issue')"""
+
+
+def unpaid_sales(conn, before) -> dict:
+    limit_id = domain.clean_int(before, "Sale number", 1, 2**63 - 1) if before else 2**63 - 1
+    with conn.cursor() as cur:
+        cur.execute(f"""SELECT l.id, l.occurred_at, l.description, p.full_name,
+                               l.quantity::bigint * l.unit_price_cents AS total_cents
+                        FROM golf_ledger l LEFT JOIN golf_players p ON p.id = l.player_id
+                        WHERE {PAYABLE_SHOP_SALE} AND l.id < %s ORDER BY l.id DESC LIMIT 26""", (limit_id,))
+        rows = cur.fetchall()
+        return {"sales": rows[:25], "more": len(rows) > 25}
+
+
+def settle_shop_sale(conn, user, sale_id, method):
+    require(method in ("cash", "terminal"), 400, "Choose cash or external card terminal")
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute(f"""UPDATE golf_ledger SET billing_status = 'paid', payment_method = %s,
+                            paid_at = now(), paid_by_user_id = %s
+                        WHERE id = %s AND {PAYABLE_SHOP_SALE} RETURNING id""", (method, user["id"], sale_id))
+        require(cur.fetchone() is not None, 409, "Sale already paid or not eligible. Reopen Pay to refresh the list.")
+        return {"ok": True}
+
+
 def sales_report(conn, start_text: str, end_text: str) -> dict:
     with conn.cursor() as cur:
         settings = load_settings(cur)
@@ -1355,7 +1380,7 @@ def sales_report(conn, start_text: str, end_text: str) -> dict:
             FROM golf_ledger l LEFT JOIN golf_products p ON p.id = l.product_id
             WHERE l.occurred_at >= %(start)s AND l.occurred_at < %(end)s
               AND l.kind IN ('merchandise', 'pass_issue', 'range_bucket')
-              AND l.billing_status = 'unbilled'
+              AND l.billing_status IN ('unbilled', 'paid')
         """
         totals = """
             count(*) AS transactions, coalesce(sum(l.quantity), 0) AS quantity,

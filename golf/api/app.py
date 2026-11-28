@@ -294,6 +294,16 @@ def get_sales_report(req, conn, user):
     return service.sales_report(conn, req.query.get("start", ""), req.query.get("end", ""))
 
 
+@route("GET", "/unpaid-sales", "staff")
+def get_unpaid_sales(req, conn, user):
+    return service.unpaid_sales(conn, req.query.get("before"))
+
+
+@route("POST", f"/shop-sales/{ID}/settle", "staff")
+def post_settlement(req, conn, user, sale_id):
+    return service.settle_shop_sale(conn, user, int(sale_id), req.body().get("method"))
+
+
 # --------------------------------------------------------------------------- catalog and settings
 
 @route("GET", "/products", "staff")

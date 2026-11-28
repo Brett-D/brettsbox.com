@@ -96,6 +96,9 @@ Course staff can use **Sell** on the tee sheet, Counter, or Sales screen. Add pr
 Setup; punch cards, memberships and range buckets use the existing catalog and pass rules.
 The Sales charts show recorded shop value and units over the selected course-local dates, not cash
 collected. Pass-covered range visits don't count as new sales. Unpriced entries count as units only.
+**Sell → Pay** lets staff mark a priced shop sale paid in full after cash is received or an external
+terminal approves the payment. Confirm the sale number, buyer and amount before recording the method.
+The app records who confirmed and when; it does not collect card details, issue refunds or charge a card.
 Square is not connected. A future payment integration should link provider payments to ledger IDs,
 verify webhooks, reconcile refunds, and report collected amounts separately from recorded value.
 
