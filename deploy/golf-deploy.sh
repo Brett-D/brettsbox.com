@@ -29,6 +29,7 @@ main() {
   . /etc/brettsbox/golf.env
   set +a
   "$app_dir/venv/bin/python" "$app_dir/api.new/migrate.py"
+  "$app_dir/venv/bin/python" "$app_dir/api.new/migrate.py" --staff-recovery
   install -m 644 "$repo/deploy/golf-api.service" /etc/systemd/system/
   systemctl daemon-reload
   systemctl stop golf-api.service
