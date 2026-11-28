@@ -98,6 +98,11 @@ The Sales charts show recorded shop value and units over the selected course-loc
 collected. Pass-covered range visits don't count as new sales. Unpriced entries count as units only.
 **Sell → Pay** lets staff mark a priced shop sale paid in full after cash is received or an external
 terminal approves the payment. Confirm the sale number, buyer and amount before recording the method.
+Use **Add discount** to subtract a dollar amount before confirming; reports use the discounted value.
+**Preview sample pro shop** shows sample merchandise without creating inventory or sales. Staff can
+customize a sample and explicitly add it to the real catalog.
+At booking, golfers may choose to pay at the course or request online payment. Staff can see this
+preference; it does not mark the booking paid, charge a card, or send a payment link.
 The app records who confirmed and when; it does not collect card details, issue refunds or charge a card.
 Square is not connected. A future payment integration should link provider payments to ledger IDs,
 verify webhooks, reconcile refunds, and report collected amounts separately from recorded value.
@@ -238,5 +243,8 @@ GOLF_DATABASE_URL=postgresql://postgres:golf@127.0.0.1:55432/postgres GOLF_BOOTS
   python golf/api/devserver.py
 ```
 
-When you change files in `public/golf/`, bump `VERSION` in `sw.js` so installed apps refresh their offline copy.
+When changing the golf shell, bump the three `?v=` values together in `public/golf/index.html`.
+The HTML is revalidated; the release URLs bypass older cached scripts and styles. The app registers
+the worker with the same version, and the worker precaches those exact URLs for offline use.
+Reload an open tab after deployment; the app doesn't automatically interrupt a booking or checkout.
 New database changes go in a new numbered file in `golf/api/migrations/`; never edit one that has been deployed.

@@ -128,6 +128,14 @@ class StaffRecoveryTests(GolfDatabaseTest):
 
 
 class BookingTests(GolfDatabaseTest):
+    def test_online_request_is_a_private_preference_not_a_payment(self):
+        lead = self.signup("Lead Golfer")
+        self.assertEqual(self.book(lead, payment_preference="paid")[0], 400)
+        self.assertEqual(self.book(lead, payment_preference="online")[0], 201)
+        self.assertEqual(self.sheet_slot(self.staff, "09:00")["booking"]["payment_preference"], "online")
+        self.assertNotIn("payment_preference", self.sheet_slot(Client(), "09:00")["booking"])
+        self.assertEqual(self.sql("SELECT id FROM golf_ledger WHERE billing_status = 'paid'"), [])
+
     def test_move_preserves_group_gear_and_private_booking_phone(self):
         lead, other = self.signup("Lead Golfer"), self.signup("Another Golfer")
         bid = self.book(lead, riding_carts=1, captain={"clubs": "right"}, contact_phone="555-0101")[1]["booking_id"]
@@ -569,12 +577,13 @@ class ShopSalesTests(GolfDatabaseTest):
         self.assertEqual(player.get("/unpaid-sales")[0], 403)
         self.assertEqual(player.post(path, {"method": "cash"})[0], 403)
         self.assertEqual(self.staff.post(path, {"method": "unknown"})[0], 400)
-        results = run_together([lambda: self.staff.post(path, {"method": "terminal"}) for _ in range(2)])
+        self.assertEqual(self.staff.post(path, {"method": "cash", "discount_cents": 800})[0], 400)
+        results = run_together([lambda: self.staff.post(path, {"method": "terminal", "discount_cents": 125}) for _ in range(2)])
         self.assertEqual(sorted(status for status, _ in results), [200, 409])
         self.assertEqual(self.staff.ok("GET", "/unpaid-sales")["sales"], [])
         self.assertEqual(self.sql("SELECT payment_method, paid_by_user_id FROM golf_ledger WHERE id = %s", (sale["id"],)),
                          [{"payment_method": "terminal", "paid_by_user_id": self.staff.me["id"]}])
-        self.assertEqual(self.staff.ok("GET", "/sales-report")["summary"]["value_cents"], 800)
+        self.assertEqual(self.staff.ok("GET", "/sales-report")["summary"]["value_cents"], 675)
         self.assertEqual(player.ok("GET", "/me")["history"][0]["billing_status"], "paid")
 
     def test_staff_merchandise_sale_snapshot_and_retry(self):

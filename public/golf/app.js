@@ -535,6 +535,7 @@
 
   function renderTee() {
     const sheet = state.sheet;
+    const sellExpanded = $("#tee-sell-button", main)?.getAttribute("aria-expanded") === "true";
     const modern = state.layout === "modern";
     main.dataset.layout = state.layout;
     const openTimes = sheet.slots.filter((slot) => slot.bookable).length;
@@ -543,11 +544,13 @@
       <div class="tee-top">
         <div><p class="eyebrow">${esc(fmtDay(sheet.date, "long"))}</p><h1>Tee sheet</h1></div>
         <div class="actions">
-          ${isStaff() ? button("Sell", "sell", {}, "primary") : ""}
+          ${isStaff() ? `<button type="button" class="btn btn-primary" id="tee-sell-button" data-action="tee-sell"
+            aria-controls="tee-shop" aria-expanded="${sellExpanded}">Sell</button>` : ""}
           ${modern ? "" : button(`${icon("calendar")} Month`, "pick-date", { label: "Choose a date from the month calendar" }, "tonal")}
           ${button(icon("refresh"), "refresh", { label: "Refresh" }, "icon")}
         </div>
       </div>
+      ${isStaff() ? `<section class="card tee-shop" id="tee-shop" aria-label="Sell and pay" ${sellExpanded ? "" : "hidden"}>${sellTiles()}</section>` : ""}
       <div class="layout-switch" role="group" aria-label="Tee sheet layout">${["classic", "modern"].map((layout) =>
         `<button class="btn" type="button" data-action="layout" data-layout="${layout}" aria-pressed="${layout === state.layout}">${layout === "classic" ? "Classic" : "Modern"}</button>`).join("")}</div>
       <div class="${modern ? "workspace" : ""}">
@@ -672,6 +675,9 @@
         <div class="field"><span class="label" id="size-label">Players</span>${choiceSeg("party-size", countOptions(4), 1, "size-label", "party-size")}</div>
         <div class="field"><span class="label" id="riding-label">Riding carts</span>${choiceSeg("riding", ridingOptions(Math.min(1, slot.carts_free)), 0, "riding-label")}${cartAvailability(slot)}</div>
         ${bookingPhoneField("")}
+        <label class="field"><span class="label">Payment preference</span><select name="payment_preference">
+          <option value="course">Pay at the course</option><option value="online">Pay online — request staff follow-up</option>
+        </select><small>No payment is collected at booking. Online payment requests are saved for staff; no link is sent automatically.</small></label>
         <div class="party" id="party">${partyRow({ kind: "me", name: staff ? "Lead player" : `${state.user.full_name} (you)`, removable: false })}</div>
         ${staff ? `<div class="row">${button(`${icon("plus")}Add from player list`, "add-known", {}, "tonal")}</div>` : ""}
         <p class="hint">Each player can choose rental clubs and a pull cart. Rentals are held from the tee time for ${esc(roundLength())}.</p>`,
@@ -682,6 +688,7 @@
           date: state.sheet.date, time,
           captain: { clubs: me.clubs, pull_cart: me.pull_cart },
           guests, riding_carts: Number(form.elements.riding.value) || 0, contact_phone: form.elements.contact_phone.value,
+          payment_preference: form.elements.payment_preference.value,
         };
         if (sheetState.captain) body.captain_player_id = sheetState.captain.id;
         await api("/bookings", { method: "POST", body });
@@ -760,6 +767,7 @@
       if (booking.can_move) actions.push(button("Move group to another tee time", "move-booking", { booking: booking.id }, "tonal"));
       if ("contact_phone" in booking) {
         body += `<p>Booking phone: <b>${esc(booking.contact_phone || "Not provided")}</b></p>`;
+        body += `<p>Payment preference: <b>${booking.payment_preference === "online" ? "Online requested — staff follow-up" : "Pay at the course"}</b></p>`;
         actions.push(button(booking.contact_phone ? "Edit booking phone" : "Add booking phone", "booking-phone", { booking: booking.id }, "tonal"));
       }
       if (booking.can_join && !staff) actions.push(button("Join this group", "join", { booking: booking.id }, "primary"));
@@ -1166,14 +1174,35 @@
   }
 
   // ---------------------------------------------------------------- pro shop (staff)
-  async function openSell() {
-    state.products = (await api("/products")).products;
-    openSheet({ title: "Sell & pay", body: `<div class="sell-tiles">${[
+  const SHOP_SAMPLES = [
+    ["Logo cap", "Adjustable cotton hat", 2800],
+    ["Stand bag", "Lightweight carry bag with stand", 16900],
+    ["Sand wedge", "56-degree golf club", 9900],
+    ["Wood tees", "Bag of 50 tees", 600],
+    ["Golf balls", "Sleeve of 3 balls", 1200],
+    ["Golf glove", "Left-hand glove · medium", 1800],
+    ["Cart towel", "Clip-on microfiber towel", 1400],
+    ["Ball marker", "Magnetic cap clip", 800],
+  ];
+
+  function sampleShelf() {
+    return `<p class="hint">Sample items and prices, not live inventory. Choose an item to customize it before adding it to your catalog.</p>
+      <div class="sell-tiles sample-shelf">${SHOP_SAMPLES.map(([name, detail, cents], i) =>
+        button(`<b>${esc(name)}</b><small>${esc(detail)}</small><strong>${esc(money(cents))}</strong>`,
+          "sample-product", { index: i, label: `Customize ${name}` }, "shop-tile")).join("")}</div>`;
+  }
+
+  function sellTiles() {
+    return `<div class="sell-tiles">${[
       ["merchandise", "Merchandise", "counter"], ["punch_card", "Punch cards", "tee"],
       ["membership", "Memberships", "players"], ["range_bucket", "Range balls", "clubs"],
     ].map(([kind, label, glyph]) => button(`${icon(glyph)}<b>${label}</b>`, "sell-kind", { kind }, "shop-tile")).join("")}
       ${button(`${icon("check")}<b>Pay</b><small>Record a payment already received</small>`, "pay-list", {}, "shop-tile pay-tile")}
-      </div>` });
+      </div><details class="shop-samples"><summary>Preview sample pro shop</summary>${sampleShelf()}</details>`;
+  }
+
+  function openSell() {
+    openSheet({ title: "Sell & pay", body: sellTiles() });
   }
 
   async function openPay(before = "") {
@@ -1192,21 +1221,42 @@
     openSheet({ title: "Record payment received", submit: "Confirm payment received", body: `
       <p><b>${esc(money(sale.total_cents))}</b> · Sale #${sale.id} · ${esc(sale.description)}</p>
       <p>${esc(sale.full_name || "Walk-in")} · ${esc(fmtStamp(sale.occurred_at))}</p>
-      <label class="field"><span class="label">How was the full amount paid?</span><select name="method">
+      <details class="shop-samples"><summary>Add discount</summary>
+        <label class="field"><span class="label">Amount off ($)</span><input name="discount" type="text" inputmode="decimal" placeholder="0.00"></label></details>
+      <p>Amount due: <b id="net-due">${esc(money(sale.total_cents))}</b></p>
+      <label class="field"><span class="label">How was the amount due paid?</span><select name="method">
         <option value="">Choose method</option><option value="cash">Cash received</option>
         <option value="terminal">Approved on external card terminal</option></select></label>
       <p class="hint">This only updates the sale record. It does not charge a card or contact Square.</p>`,
       onSubmit: async (form) => {
         const method = form.elements.method.value;
         if (!method) throw new Error("Choose how payment was received.");
-        await api(`/shop-sales/${sale.id}/settle`, { method: "POST", body: { method } });
+        const discount = discountAmount();
+        if (discount == null) throw new Error("Enter a discount in dollars that leaves at least $0.01 due.");
+        await api(`/shop-sales/${sale.id}/settle`, { method: "POST", body: { method, discount_cents: discount } });
         toast(`Sale #${sale.id} marked paid`);
+        if (state.view === "sales") await reload();
       } });
+    const input = sheetForm.elements.discount;
+    function discountAmount() {
+      const text = input.value.trim() || "0";
+      const cents = Math.round(Number(text) * 100);
+      return /^\d+(?:\.\d{1,2})?$/.test(text) && cents < sale.total_cents ? cents : null;
+    }
+    input.addEventListener("input", () => {
+      const discount = discountAmount();
+      $("#net-due", sheetForm).textContent = discount == null ? "Check discount" : money(sale.total_cents - discount);
+    });
   }
 
-  function openSaleKind(kind) {
+  async function openSaleKind(kind) {
+    state.products = (await api("/products")).products;
     if (kind === "range_bucket") return openRange();
     const items = state.products.filter((p) => p.kind === kind && p.active);
+    if (kind === "merchandise" && !items.length) {
+      openSheet({ title: "Merchandise", body: `<p>No merchandise is on offer yet.</p>${sampleShelf()}` });
+      return;
+    }
     if (!items.length) throw new Error(`No active ${KIND_LABEL[kind].toLowerCase()} products. Add one in Setup.`);
     if (kind !== "merchandise") {
       openSheet({ title: `Sell ${KIND_LABEL[kind].toLowerCase()}`, body: pickerField("pass-buyer", "Choose the player receiving this pass"),
@@ -1515,24 +1565,25 @@
     });
   }
 
-  function openProduct(id = null) {
+  function openProduct(id = null, sample = null) {
     const product = id ? state.products.find((x) => x.id === Number(id)) : null;
-    const kind = product?.kind || "punch_card";
-    const priceValue = product?.price_cents == null ? "" : (product.price_cents / 100).toFixed(2);
-    const kindPicker = product ? `<p class="lede">${esc(KIND_LABEL[kind])}</p>` : `
+    const kind = product?.kind || (sample ? "merchandise" : "punch_card");
+    const cents = product?.price_cents ?? sample?.[2];
+    const priceValue = cents == null ? "" : (cents / 100).toFixed(2);
+    const kindPicker = product || sample ? `<p class="lede">${esc(KIND_LABEL[kind])}</p>` : `
       <div class="field"><span class="label" id="new-kind">Kind</span><div class="seg" role="radiogroup" aria-labelledby="new-kind">
         ${["punch_card", "membership", "range_bucket", "merchandise"].map((k, i) => `<label><input type="radio" name="kind" value="${k}" ${i === 0 ? "checked" : ""} data-action="product-kind"><span>${KIND_LABEL[k]}</span></label>`).join("")}
       </div></div>`;
     openSheet({
-      title: product ? `Edit ${product.name}` : "Add product",
-      body: `${kindPicker}
-        <label class="field"><span class="label">Name</span><input type="text" name="name" maxlength="80" value="${esc(product?.name || "")}"></label>
+      title: product ? `Edit ${product.name}` : sample ? "Customize sample item" : "Add product",
+      body: `${kindPicker}${sample ? '<p class="hint">Review the name and price, then add this item to your real catalog. No sale will be recorded.</p>' : ""}
+        <label class="field"><span class="label">Name</span><input type="text" name="name" maxlength="80" value="${esc(product?.name ?? sample?.[0] ?? "")}"></label>
         <label class="field"><span class="label">Price (bookkeeping only)</span><input type="text" name="price" inputmode="decimal" placeholder="e.g. 45.00" value="${esc(priceValue)}"></label>
         <label class="toggle"><input type="checkbox" name="active" ${!product || product.active ? "checked" : ""}><span>On offer</span></label>
         <div id="kind-fields" class="stack">${kindFields(kind, product)}</div>`,
-      submit: product ? "Save" : "Add product",
+      submit: product ? "Save" : sample ? "Add to catalog" : "Add product",
       onSubmit: async (form) => {
-        const chosenKind = product?.kind || form.elements.kind.value;
+        const chosenKind = product || sample ? kind : form.elements.kind.value;
         const price = form.elements.price.value.trim();
         if (price && !/^\d+(\.\d{1,2})?$/.test(price)) throw new Error("Enter the price like 45 or 45.00");
         const body = { name: form.elements.name.value, active: form.elements.active.checked,
@@ -1617,6 +1668,11 @@
     "move-booking": (d) => openMove(d.booking),
     "booking-phone": (d) => editBookingPhone(d.booking),
     sell: () => openSell(),
+    "tee-sell": (_, el) => {
+      const panel = $("#tee-shop", main);
+      panel.hidden = !panel.hidden;
+      el.setAttribute("aria-expanded", String(!panel.hidden));
+    },
     "pay-list": (d) => openPay(d.before),
     "pay-sale": (d) => confirmPayment(d.id),
     "sell-kind": (d) => openSaleKind(d.kind),
@@ -1756,6 +1812,7 @@
     "player-code": () => openPlayerCode(),
     "edit-me": () => openEditMe(),
     "new-product": () => openProduct(),
+    "sample-product": (d) => openProduct(null, SHOP_SAMPLES[Number(d.index)]),
     "edit-product": (d) => openProduct(d.id),
     "product-kind": (_, el) => { $("#kind-fields", sheetForm).innerHTML = kindFields(el.value); },
   };
@@ -1958,7 +2015,9 @@
   });
 
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/golf/sw.js", { scope: "/golf/" }).catch(() => {});
+    const release = new URL(document.currentScript.src).search;
+    navigator.serviceWorker.register(`/golf/sw.js${release}`, { scope: "/golf/", updateViaCache: "none" })
+      .catch((error) => console.warn("Golf offline shell could not be registered:", error));
   }
 
   boot();

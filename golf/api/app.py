@@ -307,7 +307,8 @@ def get_unpaid_sales(req, conn, user):
 
 @route("POST", f"/shop-sales/{ID}/settle", "staff")
 def post_settlement(req, conn, user, sale_id):
-    return service.settle_shop_sale(conn, user, int(sale_id), req.body().get("method"))
+    body = req.body()
+    return service.settle_shop_sale(conn, user, int(sale_id), body.get("method"), body.get("discount_cents", 0))
 
 
 # --------------------------------------------------------------------------- catalog and settings

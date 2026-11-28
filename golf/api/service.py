@@ -433,6 +433,8 @@ def add_party(cur, settings: dict, user: dict, booking: dict, party: list[domain
 def create_booking(conn, user: dict, payload: dict) -> int:
     staff = is_staff(user)
     phone = domain.clean_text(payload.get("contact_phone"), "Booking phone", 40, required=False)
+    preference = payload.get("payment_preference", "course")
+    require(preference in ("course", "online"), 400, "Choose pay at course or online payment request")
     party = domain.parse_party(payload.get("captain"), payload.get("guests"), allow_player_ids=staff)
     riding_carts = domain.clean_int(payload.get("riding_carts", 0), "Riding carts", 0, len(party))
     captain_id = user["player_id"]
@@ -452,8 +454,8 @@ def create_booking(conn, user: dict, payload: dict) -> int:
             check_player_free(cur, settings, player_id, tee)
         try:
             with conn.transaction():
-                cur.execute("INSERT INTO golf_bookings (tee_time, captain_player_id, created_by_user_id, contact_phone) "
-                            "VALUES (%s, %s, %s, %s) RETURNING id", (tee, captain_id, user["id"], phone))
+                cur.execute("INSERT INTO golf_bookings (tee_time, captain_player_id, created_by_user_id, contact_phone, payment_preference) "
+                            "VALUES (%s, %s, %s, %s, %s) RETURNING id", (tee, captain_id, user["id"], phone, preference))
                 booking_id = cur.fetchone()["id"]
         except psycopg.errors.UniqueViolation:
             raise ApiError(409, "Someone just booked that tee time. Join their group if there is room.") from None
@@ -895,7 +897,7 @@ def tee_sheet(conn, user: dict | None, date_text: object) -> dict:
                     scheduled.append(row)
         cur.execute(
             """
-            SELECT b.id, b.tee_time, b.captain_player_id, b.contact_phone FROM golf_bookings b
+            SELECT b.id, b.tee_time, b.captain_player_id, b.contact_phone, b.payment_preference FROM golf_bookings b
             WHERE b.tee_time >= %s AND b.tee_time < %s ORDER BY b.tee_time
             """,
             (start, end),
@@ -976,6 +978,7 @@ def tee_sheet(conn, user: dict | None, date_text: object) -> dict:
             out["cart_return_at"] = max(g["due_at"] for g in rides)
         if staff or me == booking["captain_player_id"]:
             out["contact_phone"] = booking["contact_phone"]
+            out["payment_preference"] = booking["payment_preference"]
             out["can_move"] = not past and not any(p["checked_in_at"] for p in group)
         return out
 
@@ -1423,12 +1426,18 @@ def unpaid_sales(conn, before) -> dict:
         return {"sales": rows[:25], "more": len(rows) > 25}
 
 
-def settle_shop_sale(conn, user, sale_id, method):
+def settle_shop_sale(conn, user, sale_id, method, discount=0):
     require(method in ("cash", "terminal"), 400, "Choose cash or external card terminal")
+    discount = domain.clean_int(discount, "Discount (cents)", 0, 2**53 - 1)
     with conn.transaction(), conn.cursor() as cur:
+        cur.execute(f"SELECT quantity::bigint * unit_price_cents AS total FROM golf_ledger "
+                    f"WHERE id = %s AND {PAYABLE_SHOP_SALE} FOR UPDATE", (sale_id,))
+        sale = cur.fetchone()
+        require(sale is not None, 409, "Sale already paid or not eligible. Reopen Pay to refresh the list.")
+        require(discount < sale["total"], 400, "Discount must leave at least one cent to pay")
         cur.execute(f"""UPDATE golf_ledger SET billing_status = 'paid', payment_method = %s,
-                            paid_at = now(), paid_by_user_id = %s
-                        WHERE id = %s AND {PAYABLE_SHOP_SALE} RETURNING id""", (method, user["id"], sale_id))
+                            paid_at = now(), paid_by_user_id = %s, discount_cents = %s
+                        WHERE id = %s AND {PAYABLE_SHOP_SALE} RETURNING id""", (method, user["id"], discount, sale_id))
         require(cur.fetchone() is not None, 409, "Sale already paid or not eligible. Reopen Pay to refresh the list.")
         return {"ok": True}
 
@@ -1452,7 +1461,7 @@ def sales_report(conn, start_text: str, end_text: str) -> dict:
         """
         totals = """
             count(*) AS transactions, coalesce(sum(l.quantity), 0) AS quantity,
-            coalesce(sum(l.quantity::bigint * l.unit_price_cents), 0)::bigint AS value_cents,
+            coalesce(sum(l.quantity::bigint * l.unit_price_cents - l.discount_cents), 0)::bigint AS value_cents,
             coalesce(sum(l.quantity) FILTER (WHERE l.unit_price_cents IS NULL), 0) AS unpriced_quantity
         """
         cur.execute(f"SELECT {totals} {where}", params)
