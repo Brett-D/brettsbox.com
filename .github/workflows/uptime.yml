@@ -1,0 +1,74 @@
+# Checks every 15 minutes that the public tee sheet and booking API answer. While the site is down
+# an "outage" issue stays open (GitHub emails watchers); it closes itself once the site is back.
+# Note: GitHub pauses scheduled workflows after 60 days without repository activity.
+name: Uptime
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: deploy
+
+      - name: Check the tee sheet page and booking API
+        id: check
+        run: |
+          if python3 deploy/uptime-check.py https://brettsbox.com > result.txt 2>&1; then
+            echo "status=up" >> "$GITHUB_OUTPUT"
+          else
+            echo "status=down" >> "$GITHUB_OUTPUT"
+          fi
+          cat result.txt
+
+      - name: Open an outage issue
+        if: steps.check.outputs.status == 'down'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          open=$(gh issue list --label outage --state open --json number --jq '.[0].number // empty')
+          if [ -z "$open" ]; then
+            gh label create outage --color B60205 --description "Public site is down" --force
+            {
+              echo "The uptime check could not reach the tee sheet at $(date -u '+%Y-%m-%d %H:%M UTC')."
+              echo
+              echo '```'
+              cat result.txt
+              echo '```'
+              echo
+              echo "Run: $RUN_URL"
+              echo
+              echo "Start with \`bash /srv/brettsbox/deploy/golf-doctor.sh\` on CT 140 (see golf/README.md)."
+              echo "This issue closes automatically when the site answers again."
+            } > body.md
+            gh issue create --title "Tee sheet is down: brettsbox.com/golf" --label outage --body-file body.md
+          fi
+          exit 1
+
+      - name: Close the outage issue after recovery
+        if: steps.check.outputs.status == 'up'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          open=$(gh issue list --label outage --state open --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue close "$open" --comment "Back up at $(date -u '+%Y-%m-%d %H:%M UTC'): the page and booking API answered."
+          fi
