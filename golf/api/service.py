@@ -386,7 +386,7 @@ def lock_booking(cur, booking_id: int) -> dict:
 def load_players(cur, ids: list[int]) -> dict[int, str]:
     if not ids:
         return {}
-    cur.execute("SELECT id, full_name FROM golf_players WHERE id = ANY(%s)", (ids,))
+    cur.execute("SELECT id, full_name FROM golf_players WHERE id = ANY(%s) ORDER BY id FOR NO KEY UPDATE", (ids,))
     found = {row["id"]: row["full_name"] for row in cur.fetchall()}
     require(len(found) == len(set(ids)), 404, "Player not found")
     return found
@@ -432,6 +432,7 @@ def add_party(cur, settings: dict, user: dict, booking: dict, party: list[domain
 
 def create_booking(conn, user: dict, payload: dict) -> int:
     staff = is_staff(user)
+    phone = domain.clean_text(payload.get("contact_phone"), "Booking phone", 40, required=False)
     party = domain.parse_party(payload.get("captain"), payload.get("guests"), allow_player_ids=staff)
     riding_carts = domain.clean_int(payload.get("riding_carts", 0), "Riding carts", 0, len(party))
     captain_id = user["player_id"]
@@ -451,8 +452,8 @@ def create_booking(conn, user: dict, payload: dict) -> int:
             check_player_free(cur, settings, player_id, tee)
         try:
             with conn.transaction():
-                cur.execute("INSERT INTO golf_bookings (tee_time, captain_player_id, created_by_user_id) "
-                            "VALUES (%s, %s, %s) RETURNING id", (tee, captain_id, user["id"]))
+                cur.execute("INSERT INTO golf_bookings (tee_time, captain_player_id, created_by_user_id, contact_phone) "
+                            "VALUES (%s, %s, %s, %s) RETURNING id", (tee, captain_id, user["id"], phone))
                 booking_id = cur.fetchone()["id"]
         except psycopg.errors.UniqueViolation:
             raise ApiError(409, "Someone just booked that tee time. Join their group if there is room.") from None
@@ -521,7 +522,8 @@ def remove_players(cur, settings: dict, user: dict, booking: dict, booking_playe
         cur.execute("DELETE FROM golf_bookings WHERE id = %s", (booking["id"],))
         return True
     captain = booking["captain_player_id"] if booking["captain_player_id"] in known else known[0]
-    cur.execute("UPDATE golf_bookings SET captain_player_id = %s WHERE id = %s", (captain, booking["id"]))
+    cur.execute("UPDATE golf_bookings SET contact_phone = CASE WHEN captain_player_id = %s THEN contact_phone END, "
+                "captain_player_id = %s WHERE id = %s", (captain, captain, booking["id"]))
     cur.execute(
         """
         UPDATE golf_booking_players SET added_by_player_id = %s
@@ -698,6 +700,50 @@ def set_riding_carts(conn, user: dict, booking_id: int, payload: dict) -> None:
                        description=f"Riding carts for {day_label(booking['tee_time'], settings)}: {wanted}")
 
 
+def edit_booking(conn, user: dict, booking_id: int, payload: dict) -> None:
+    with conn.transaction(), conn.cursor() as cur:
+        settings = load_settings(cur, "FOR SHARE")
+        booking = lock_booking(cur, booking_id)
+        require(is_staff(user) or user["player_id"] == booking["captain_player_id"], 403,
+                "Only course staff or the booking captain can edit this booking")
+        require(any(k in payload for k in ("contact_phone", "date", "time")), 400, "Nothing to change")
+        if "contact_phone" in payload:
+            phone = domain.clean_text(payload["contact_phone"], "Booking phone", 40, required=False)
+            cur.execute("UPDATE golf_bookings SET contact_phone = %s WHERE id = %s", (phone, booking_id))
+        if "date" not in payload and "time" not in payload:
+            return
+        day, tee = resolve_tee_time(settings, payload.get("date"), payload.get("time"))
+        require(booking["tee_time"] > now() and tee > now(), 409, "Only future tee times can be moved")
+        check_new_booking_time(settings, user, day, tee)
+        require(tee != booking["tee_time"], 400, "Choose a different tee time")
+        cur.execute("SELECT player_id, checked_in_at FROM golf_booking_players WHERE booking_id = %s", (booking_id,))
+        party = cur.fetchall()
+        require(not any(p["checked_in_at"] for p in party), 409, "Undo check-ins before moving this group")
+        ids = [p["player_id"] for p in party if p["player_id"]]
+        load_players(cur, ids)
+        for player_id in ids:
+            check_player_free(cur, settings, player_id, tee, exclude_booking=booking_id)
+        try:
+            cur.execute("UPDATE golf_bookings SET tee_time = %s WHERE id = %s", (tee, booking_id))
+        except psycopg.errors.UniqueViolation:
+            raise ApiError(409, "That tee time has already been booked") from None
+        cur.execute("SELECT pg_advisory_xact_lock(%s)", (ALLOCATION_LOCK,))
+        cur.execute("""SELECT r.id, u.kind, u.hand FROM golf_rentals r JOIN golf_rental_units u ON u.id = r.unit_id
+                       WHERE booking_id = %s AND returned_at IS NULL ORDER BY r.id FOR UPDATE OF r""", (booking_id,))
+        rentals = cur.fetchall()
+        # Release this group's old window inside the transaction so an overlapping move can reuse its units.
+        cur.execute("UPDATE golf_rentals SET returned_at = now() WHERE booking_id = %s AND returned_at IS NULL", (booking_id,))
+        due = tee + settings["round"]
+        for rental in rentals:
+            unit = find_free_unit(cur, rental["kind"], rental["hand"], tee, due)
+            require(unit is not None, 409, "Not enough rental equipment at that time; the original booking was kept")
+            cur.execute("UPDATE golf_rentals SET unit_id = %s, starts_at = %s, due_at = %s, returned_at = NULL "
+                        "WHERE id = %s", (unit["id"], tee, due, rental["id"]))
+        for player_id in ids:
+            add_ledger(cur, player_id=player_id, kind="move", user=user, booking_id=booking_id,
+                       description=f"Moved from {day_label(booking['tee_time'], settings)} to {day_label(tee, settings)}")
+
+
 def cancel_booking(conn, user: dict, booking_id: int) -> None:
     with conn.transaction(), conn.cursor() as cur:
         settings = load_settings(cur)
@@ -832,9 +878,24 @@ def tee_sheet(conn, user: dict | None, date_text: object) -> dict:
         zone = settings["zone"]
         start = datetime.combine(day, time(0), zone)
         end = datetime.combine(day + timedelta(days=1), time(0), zone)
+        current = now()
+        cur.execute("""
+            SELECT u.id, r.starts_at, r.due_at
+            FROM golf_rental_units u LEFT JOIN golf_rentals r ON r.unit_id = u.id AND r.returned_at IS NULL
+                AND (r.due_at <= %s OR (r.starts_at < %s AND r.due_at > %s))
+            WHERE u.kind = 'riding_cart' AND u.active AND u.in_service
+        """, (current, end + settings["round"], start))
+        fleet, overdue, scheduled = set(), set(), []
+        for row in cur.fetchall():
+            fleet.add(row["id"])
+            if row["due_at"] is not None:
+                if row["due_at"] <= current:
+                    overdue.add(row["id"])
+                else:
+                    scheduled.append(row)
         cur.execute(
             """
-            SELECT b.id, b.tee_time, b.captain_player_id FROM golf_bookings b
+            SELECT b.id, b.tee_time, b.captain_player_id, b.contact_phone FROM golf_bookings b
             WHERE b.tee_time >= %s AND b.tee_time < %s ORDER BY b.tee_time
             """,
             (start, end),
@@ -855,7 +916,7 @@ def tee_sheet(conn, user: dict | None, date_text: object) -> dict:
             players = cur.fetchall()
             cur.execute(
                 """
-                SELECT r.booking_id, r.booking_player_id, u.kind, u.label, r.returned_at
+                SELECT r.booking_id, r.booking_player_id, u.kind, u.label, r.returned_at, r.due_at
                 FROM golf_rentals r JOIN golf_rental_units u ON u.id = r.unit_id
                 WHERE r.booking_id = ANY(%s) ORDER BY u.kind, u.number
                 """,
@@ -863,7 +924,6 @@ def tee_sheet(conn, user: dict | None, date_text: object) -> dict:
             )
             rentals = cur.fetchall()
 
-    current = now()
     today = course_today(settings)
     by_booking: dict[int, list] = {}
     for player in players:
@@ -912,8 +972,11 @@ def tee_sheet(conn, user: dict | None, date_text: object) -> dict:
             "can_manage_carts": user is not None and can_change and (staff or is_member),
             "can_cancel": staff,
         }
-        if staff:
-            out["riding_cart_labels"] = [g["label"] for g in rides]
+        if user and rides:
+            out["cart_return_at"] = max(g["due_at"] for g in rides)
+        if staff or me == booking["captain_player_id"]:
+            out["contact_phone"] = booking["contact_phone"]
+            out["can_move"] = not past and not any(p["checked_in_at"] for p in group)
         return out
 
     by_time = {domain.hhmm(b["tee_time"].astimezone(zone).time()): b for b in bookings}
@@ -927,7 +990,12 @@ def tee_sheet(conn, user: dict | None, date_text: object) -> dict:
         booking = by_time.get(label)
         bookable = (booking is None and label in grid and user is not None
                     and (day >= today if staff else (not past and day <= window_end)))
+        due = tee + settings["round"]
+        busy = {r["id"] for r in scheduled if r["starts_at"] < due and tee < r["due_at"]}
+        next_return = min((r["due_at"] for r in scheduled if r["id"] not in overdue
+                           and r["starts_at"] <= tee < r["due_at"]), default=None)
         slots.append({"time": label, "starts_at": tee, "past": past, "bookable": bookable,
+                      "carts_free": len(fleet - overdue - busy), "cart_due": due, "next_cart_return": next_return,
                       "booking": booking_json(booking, past) if booking else None})
     return {"date": day.isoformat(), "today": today.isoformat(), "booking_window_days": settings["booking_window_days"],
             "slots": slots}

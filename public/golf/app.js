@@ -582,8 +582,7 @@
         + `<span class="seat-open" aria-hidden="true">${icon("plus")}</span>`.repeat(booking.open_spots);
       if (booking.open_spots) meta.push(`<span class="open-note">${plural(booking.open_spots, "open spot")}</span>`);
       if (booking.riding_carts) {
-        const labels = booking.riding_cart_labels?.length ? ` · ${booking.riding_cart_labels.join(", ")}` : "";
-        meta.push(`<span class="tag">${icon("cart")}${plural(booking.riding_carts, "riding cart")}${esc(labels)}</span>`);
+        meta.push(`<span class="tag">${icon("cart")}${plural(booking.riding_carts, "riding cart")}${booking.cart_return_at ? ` · Due ~${esc(fmtClock(booking.cart_return_at))}` : ""}</span>`);
       }
       if (booking.can_join && !staff) actions.push(button("Join", "join", { booking: booking.id }, "primary"));
       if (booking.is_member || staff) actions.push(button("Edit", "slot", { time: slot.time, label: `Edit the ${fmtSlot(slot.time)} booking` }, "tonal"));
@@ -656,18 +655,23 @@
     return `${fmtDay(state.sheet.date, "long")} · ${fmtSlot(slot.time)}`;
   }
 
+  function cartAvailability(slot) {
+    return `<p class="hint">${plural(slot.carts_free, "cart")} free for the full round. Estimated return for this tee time: ${esc(fmtWhen(slot.cart_due))}.${slot.next_cart_return ? ` Next expected return from a group out at this tee time: ${esc(fmtWhen(slot.next_cart_return))}.` : ""}</p>`;
+  }
+
   function openBook(time) {
     if (!state.user) return openAccount();
     const slot = state.sheet.slots.find((s) => s.time === time);
     const staff = isStaff();
     openSheet({
       title: "Book a tee time",
-      context: { captain: null, maxRows: 4 },
+      context: { captain: null, maxRows: 4, cartsFree: slot.carts_free },
       body: `
         <p class="lede">${esc(whenText(slot))}</p>
         ${staff ? `${pickerField("captain", "Booking for (leave empty to book for yourself)")}<p class="hint" id="captain-note">Booking for: you</p>` : ""}
         <div class="field"><span class="label" id="size-label">Players</span>${choiceSeg("party-size", countOptions(4), 1, "size-label", "party-size")}</div>
-        <div class="field"><span class="label" id="riding-label">Riding carts</span>${choiceSeg("riding", ridingOptions(1), 0, "riding-label")}</div>
+        <div class="field"><span class="label" id="riding-label">Riding carts</span>${choiceSeg("riding", ridingOptions(Math.min(1, slot.carts_free)), 0, "riding-label")}${cartAvailability(slot)}</div>
+        ${bookingPhoneField("")}
         <div class="party" id="party">${partyRow({ kind: "me", name: staff ? "Lead player" : `${state.user.full_name} (you)`, removable: false })}</div>
         ${staff ? `<div class="row">${button(`${icon("plus")}Add from player list`, "add-known", {}, "tonal")}</div>` : ""}
         <p class="hint">Each player can choose rental clubs and a pull cart. Rentals are held from the tee time for ${esc(roundLength())}.</p>`,
@@ -677,7 +681,7 @@
         const body = {
           date: state.sheet.date, time,
           captain: { clubs: me.clubs, pull_cart: me.pull_cart },
-          guests, riding_carts: Number(form.elements.riding.value) || 0,
+          guests, riding_carts: Number(form.elements.riding.value) || 0, contact_phone: form.elements.contact_phone.value,
         };
         if (sheetState.captain) body.captain_player_id = sheetState.captain.id;
         await api("/bookings", { method: "POST", body });
@@ -751,8 +755,13 @@
       }).join("");
       const open = `<div class="list-item plain"><span class="seat-open" aria-hidden="true">${icon("plus")}</span><span><strong>${plural(booking.open_spots, "open spot")}</strong></span></div>`;
       body = `<div class="list">${rows}${booking.open_spots ? open : ""}</div>
-        ${booking.riding_carts ? `<p><span class="tag">${icon("cart")}${plural(booking.riding_carts, "riding cart")}${esc(booking.riding_cart_labels?.length ? ` · ${booking.riding_cart_labels.join(", ")}` : "")}</span></p>` : ""}`;
+        ${booking.riding_carts ? `<p><span class="tag">${icon("cart")}${plural(booking.riding_carts, "riding cart")}${booking.cart_return_at ? ` · Due ~${esc(fmtWhen(booking.cart_return_at))}` : ""}</span></p>` : ""}`;
       const me = booking.players.find((player) => player.is_me);
+      if (booking.can_move) actions.push(button("Move group to another tee time", "move-booking", { booking: booking.id }, "tonal"));
+      if ("contact_phone" in booking) {
+        body += `<p>Booking phone: <b>${esc(booking.contact_phone || "Not provided")}</b></p>`;
+        actions.push(button(booking.contact_phone ? "Edit booking phone" : "Add booking phone", "booking-phone", { booking: booking.id }, "tonal"));
+      }
       if (booking.can_join && !staff) actions.push(button("Join this group", "join", { booking: booking.id }, "primary"));
       if (me?.can_edit) actions.push(button("Edit my rentals", "player", { booking: booking.id, player: me.id }, "primary"));
       if (staff && booking.open_spots && (!slot.past || state.sheet.date === state.sheet.today)) actions.push(button(`${icon("plus")}Add players`, "add-players", { booking: booking.id }, me?.can_edit ? "tonal" : "primary"));
@@ -764,6 +773,54 @@
       title: `${fmtSlot(time)} tee time`,
       body: `<p class="lede">${esc(fmtDay(state.sheet.date, "long"))}${slot.past ? " · already started" : ""}</p>
         ${body}${actions.length ? `<div class="sheet-actions">${actions.join("")}</div>` : ""}`,
+    });
+  }
+
+  function bookingPhoneField(value) {
+    return `<label class="field"><span class="label">Booking phone (optional)</span><input type="tel" name="contact_phone"
+      maxlength="40" value="${esc(value)}"><small>Only the booking captain and course staff can see this number.</small></label>`;
+  }
+
+  function editBookingPhone(id) {
+    const { booking } = findBooking(id);
+    openSheet({ title: "Booking contact", body: bookingPhoneField(booking.contact_phone), submit: "Save phone",
+      onSubmit: async (form) => {
+        await api(`/bookings/${id}`, { method: "PUT", body: { contact_phone: form.elements.contact_phone.value } });
+        toast("Booking contact updated");
+        await reload();
+      } });
+  }
+
+  function openMove(id) {
+    const { slot } = findBooking(id);
+    openSheet({ title: "Move this group", submit: "Move group",
+      body: `<p>Move everyone and their rentals from <b>${esc(whenText(slot))}</b>.</p>
+        <label class="field">New day<input type="date" name="day" min="${state.today}" value="${state.sheet.date}"></label>
+        <label class="field">Open tee time<select name="time"></select></label>`,
+      onSubmit: async (form) => {
+        if (!form.elements.time.value) throw new Error("Choose an open tee time.");
+        const date = form.elements.day.value;
+        await api(`/bookings/${id}`, { method: "PUT", body: { date, time: form.elements.time.value } });
+        toast("Group moved");
+        setDate(date);
+      } });
+    const { day, time } = sheetForm.elements;
+    function showTimes(sheet) {
+      const slots = sheet.slots.filter((s) => s.bookable && !s.past);
+      time.innerHTML = `<option value="">${slots.length ? "Choose a tee time" : "No open times on this day"}</option>` +
+        slots.map((s) => `<option value="${s.time}">${esc(fmtSlot(s.time))}</option>`).join("");
+    }
+    showTimes(state.sheet);
+    day.addEventListener("change", async () => {
+      const date = day.value;
+      time.innerHTML = '<option value="">Choose a day</option>';
+      if (!date) return;
+      try {
+        const sheet = await api(`/tee-sheet?date=${encodeURIComponent(date)}`);
+        if (day.isConnected && day.value === date) showTimes(sheet);
+      } catch (error) {
+        if (day.isConnected && day.value === date) showError(error);
+      }
     });
   }
 
@@ -800,7 +857,7 @@
       title: "Riding carts",
       body: `
         <p class="lede">${esc(whenText(slot))}</p>
-        <div class="field"><span class="label" id="carts-label">Riding carts for this group</span>${choiceSeg("count", ridingOptions(players), booking.riding_carts || 0, "carts-label")}</div>
+        <div class="field"><span class="label" id="carts-label">Riding carts for this group</span>${choiceSeg("count", ridingOptions(Math.min(players, booking.riding_carts + slot.carts_free)), booking.riding_carts || 0, "carts-label")}${cartAvailability(slot)}</div>
         <p class="hint">Up to one cart per player. Carts are held for ${esc(roundLength())} from the tee time.</p>`,
       submit: "Save carts",
       onSubmit: async (form) => {
@@ -1557,6 +1614,8 @@
 
   // ---------------------------------------------------------------- actions
   const ACTIONS = {
+    "move-booking": (d) => openMove(d.booking),
+    "booking-phone": (d) => editBookingPhone(d.booking),
     sell: () => openSell(),
     "pay-list": (d) => openPay(d.before),
     "pay-sale": (d) => confirmPayment(d.id),
@@ -1731,8 +1790,9 @@
     if (size) size.checked = true;
     const riding = $("#riding-seg", sheetForm);
     if (riding) {
-      const current = Math.min(Number(sheetForm.elements.riding?.value || 0), count);
-      riding.outerHTML = choiceSeg("riding", ridingOptions(Math.max(count, 1)), current, "riding-label");
+      const max = Math.min(count, sheetState.cartsFree);
+      const current = Math.min(Number(sheetForm.elements.riding?.value || 0), max);
+      riding.outerHTML = choiceSeg("riding", ridingOptions(max), current, "riding-label");
     }
   }
 
@@ -1749,6 +1809,36 @@
     if (el.tagName !== "INPUT") event.preventDefault();
     Promise.resolve().then(() => handler(el.dataset, el)).catch(showError);
   });
+
+  // Hold a booked row for its menu, but never turn a scroll or the release click into an action.
+  (() => {
+    let press, timer, suppressClick = false;
+    const clear = () => { clearTimeout(timer); press = null; };
+    document.addEventListener("pointerdown", (e) => {
+      clear();
+      suppressClick = false;
+      const row = e.target.closest(".slot.is-booked");
+      if (!row || !e.isPrimary || e.button !== 0) return;
+      press = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      timer = setTimeout(() => {
+        if (!row.isConnected) return;
+        suppressClick = true;
+        openSlot(row.dataset.time);
+      }, 550);
+    });
+    document.addEventListener("pointermove", (e) => {
+      if (press?.id === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 6) clear();
+    });
+    document.addEventListener("pointerup", clear);
+    document.addEventListener("pointercancel", clear);
+    window.addEventListener("blur", clear);
+    window.addEventListener("scroll", clear, true);
+    main.addEventListener("contextmenu", (e) => { if (press && e.target.closest(".slot.is-booked")) e.preventDefault(); });
+    window.addEventListener("click", (e) => {
+      if (suppressClick && e.detail !== 0) { e.preventDefault(); e.stopImmediatePropagation(); }
+      suppressClick = false;
+    }, true);
+  })();
 
   // ---------------------------------------------------------------- drag to scroll with a mouse
   // On touchscreen PCs people use the mouse like a finger: press anywhere and drag to scroll the tee

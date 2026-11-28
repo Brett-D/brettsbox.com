@@ -167,6 +167,12 @@ def post_booking(req, conn, user):
     return 201, {"booking_id": service.create_booking(conn, user, req.body())}
 
 
+@route("PUT", f"/bookings/{ID}", "user")
+def put_booking(req, conn, user, booking_id):
+    service.edit_booking(conn, user, int(booking_id), req.body())
+    return {"ok": True}
+
+
 @route("POST", f"/bookings/{ID}/join", "user")
 def post_join(req, conn, user, booking_id):
     service.join_booking(conn, user, int(booking_id), req.body())

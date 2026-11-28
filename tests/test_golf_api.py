@@ -128,6 +128,35 @@ class StaffRecoveryTests(GolfDatabaseTest):
 
 
 class BookingTests(GolfDatabaseTest):
+    def test_move_preserves_group_gear_and_private_booking_phone(self):
+        lead, other = self.signup("Lead Golfer"), self.signup("Another Golfer")
+        bid = self.book(lead, riding_carts=1, captain={"clubs": "right"}, contact_phone="555-0101")[1]["booking_id"]
+        other.ok("POST", f"/bookings/{bid}/join")
+        for viewer in (Client(), other):
+            self.assertNotIn("contact_phone", self.sheet_slot(viewer, "09:00")["booking"])
+        target = {"date": self.day(2), "time": "11:00"}
+        self.assertEqual(other.put(f"/bookings/{bid}", dict(target, contact_phone="555-9999"))[0], 403)
+        rentals = self.sql("SELECT id FROM golf_rentals WHERE booking_id = %s ORDER BY id", (bid,))
+        lead.ok("PUT", f"/bookings/{bid}", target)
+        moved = self.sheet_slot(self.staff, "11:00", self.day(2))["booking"]
+        self.assertEqual((moved["id"], len(moved["players"]), moved["contact_phone"]), (bid, 2, "555-0101"))
+        self.assertIsNone(self.sheet_slot(lead, "09:00")["booking"])
+        self.assertEqual(rentals, self.sql("SELECT id FROM golf_rentals WHERE booking_id = %s AND returned_at IS NULL ORDER BY id", (bid,)))
+        self.staff.ok("PUT", f"/bookings/{bid}", {"contact_phone": "555-0102"})
+        self.assertEqual(self.sheet_slot(lead, "11:00", self.day(2))["booking"]["contact_phone"], "555-0102")
+        lead.ok("PUT", f"/bookings/{bid}", {"contact_phone": ""})
+        self.assertIsNone(self.sheet_slot(lead, "11:00", self.day(2))["booking"]["contact_phone"])
+
+    def test_failed_moves_preserve_original_time_rentals_and_contact(self):
+        self.set_counts(riding_cart_count=1)
+        lead, other = self.signup("Lead Golfer"), self.signup("Other Golfer")
+        bid = self.book(lead, riding_carts=1, contact_phone="555-0101")[1]["booking_id"]
+        self.book(other, "12:00", riding_carts=1)
+        for dest in ("12:00", "12:10"):
+            self.assertEqual(lead.put(f"/bookings/{bid}", {"date": self.tomorrow, "time": dest, "contact_phone": ""})[0], 409)
+        original = self.sheet_slot(lead, "09:00")["booking"]
+        self.assertEqual((original["id"], original["contact_phone"], original["riding_carts"]), (bid, "555-0101", 1))
+
     def test_bookings_hold_one_to_four_players(self):
         alex = self.signup("Alex Rivera")
         self.assertEqual(Client().post("/bookings", {"date": self.tomorrow, "time": "09:00"})[0], 401)
@@ -239,7 +268,9 @@ class RentalTests(GolfDatabaseTest):
             "Max": ("none", True, ["Pull cart 02"]),
             "Kim": ("none", False, []),
         })
-        self.assertEqual(self.sheet_slot(self.staff, "09:00")["booking"]["riding_cart_labels"], ["Cart 01"])
+        slot = self.sheet_slot(self.staff, "09:00")
+        self.assertEqual(slot["booking"]["riding_carts"], 1)
+        self.assertEqual(slot["booking"]["cart_return_at"], slot["cart_due"])
 
     def test_a_rental_shortage_cancels_the_whole_booking(self):
         self.set_counts(club_sets_left=1)
@@ -257,6 +288,13 @@ class RentalTests(GolfDatabaseTest):
         self.set_counts(riding_cart_count=1)
         self.assertEqual(self.book(self.signup("Alex Rivera"), "09:00", riding_carts=1)[0], 201)
         sam = self.signup("Sam Ortiz")
+        early = self.sheet_slot(sam, "08:00")
+        self.assertEqual(early["carts_free"], 0)  # available at 8 but reserved before this round ends
+        self.assertIsNone(early["next_cart_return"])
+        during = self.sheet_slot(sam, "10:00")
+        self.assertEqual(during["carts_free"], 0)
+        self.assertEqual(during["next_cart_return"], self.sheet_slot(sam, "11:30")["starts_at"])
+        self.assertEqual(self.sheet_slot(sam, "11:30")["carts_free"], 1)
         self.assertEqual(self.book(sam, "10:00", riding_carts=1)[0], 409)
         booking_id = self.book(sam, "10:00")[1]["booking_id"]
         status, payload = sam.put(f"/bookings/{booking_id}/riding-carts", {"count": 1})
@@ -584,7 +622,7 @@ class SecurityTests(GolfDatabaseTest):
         self.assertEqual(migrate.migrate(self.dsn, quiet=True), [])
         self.assertEqual(
             self.sql("SELECT filename FROM golf_schema_migrations ORDER BY filename"),
-            [{"filename": "001_initial.sql"}, {"filename": "002_shop_sales.sql"}, {"filename": "003_shop_settlements.sql"}],
+            [{"filename": p.name} for p in sorted(migrate.MIGRATIONS.glob("*.sql"))],
         )
         self.assertEqual(migrate.migrate(self.dsn, quiet=True), [])
 
@@ -623,7 +661,7 @@ class SqlAsciiDatabaseTests(unittest.TestCase):
 
     def test_migrations_run_once_and_the_api_reads_text(self):
         import migrate
-        self.assertEqual(migrate.migrate(self.dsn, quiet=True), ["001_initial.sql", "002_shop_sales.sql", "003_shop_settlements.sql"])
+        self.assertEqual(migrate.migrate(self.dsn, quiet=True), [p.name for p in sorted(migrate.MIGRATIONS.glob("*.sql"))])
         self.assertEqual(migrate.migrate(self.dsn, quiet=True), [])
 
         info = Client().ok("GET", "/app")
@@ -636,9 +674,10 @@ class SqlAsciiDatabaseTests(unittest.TestCase):
     def test_an_unrecorded_initial_schema_is_recorded_not_replayed(self):
         import migrate
         self.sql((migrate.MIGRATIONS / "001_initial.sql").read_text())
-        self.assertEqual(migrate.migrate(self.dsn, quiet=True), ["002_shop_sales.sql", "003_shop_settlements.sql"])
+        names = [p.name for p in sorted(migrate.MIGRATIONS.glob("*.sql"))]
+        self.assertEqual(migrate.migrate(self.dsn, quiet=True), names[1:])
         self.assertEqual(self.sql("SELECT filename FROM golf_schema_migrations ORDER BY filename"),
-                         [("001_initial.sql",), ("002_shop_sales.sql",), ("003_shop_settlements.sql",)])
+                         [(name,) for name in names])
 
     def test_a_partial_schema_stops_with_a_clear_error(self):
         import migrate

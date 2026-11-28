@@ -1,6 +1,6 @@
 /* Service worker for the golf PWA: keeps the app shell available offline so the installed app
    always opens. API calls (/api/golf/*) are never cached; the tee sheet is always live. */
-const VERSION = "golf-shell-v9";
+const VERSION = "golf-shell-v11";
 const SHELL = [
   "/golf/",
   "/golf/theme.js",
