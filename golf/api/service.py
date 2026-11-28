@@ -832,6 +832,21 @@ def tee_sheet(conn, user: dict | None, date_text: object) -> dict:
         zone = settings["zone"]
         start = datetime.combine(day, time(0), zone)
         end = datetime.combine(day + timedelta(days=1), time(0), zone)
+        current = now()
+        cur.execute("""
+            SELECT u.id, r.starts_at, r.due_at
+            FROM golf_rental_units u LEFT JOIN golf_rentals r ON r.unit_id = u.id AND r.returned_at IS NULL
+                AND (r.due_at <= %s OR (r.starts_at < %s AND r.due_at > %s))
+            WHERE u.kind = 'riding_cart' AND u.active AND u.in_service
+        """, (current, end + settings["round"], start))
+        fleet, overdue, scheduled = set(), set(), []
+        for row in cur.fetchall():
+            fleet.add(row["id"])
+            if row["due_at"] is not None:
+                if row["due_at"] <= current:
+                    overdue.add(row["id"])
+                else:
+                    scheduled.append(row)
         cur.execute(
             """
             SELECT b.id, b.tee_time, b.captain_player_id FROM golf_bookings b
@@ -855,7 +870,7 @@ def tee_sheet(conn, user: dict | None, date_text: object) -> dict:
             players = cur.fetchall()
             cur.execute(
                 """
-                SELECT r.booking_id, r.booking_player_id, u.kind, u.label, r.returned_at
+                SELECT r.booking_id, r.booking_player_id, u.kind, u.label, r.returned_at, r.due_at
                 FROM golf_rentals r JOIN golf_rental_units u ON u.id = r.unit_id
                 WHERE r.booking_id = ANY(%s) ORDER BY u.kind, u.number
                 """,
@@ -863,7 +878,6 @@ def tee_sheet(conn, user: dict | None, date_text: object) -> dict:
             )
             rentals = cur.fetchall()
 
-    current = now()
     today = course_today(settings)
     by_booking: dict[int, list] = {}
     for player in players:
@@ -912,8 +926,8 @@ def tee_sheet(conn, user: dict | None, date_text: object) -> dict:
             "can_manage_carts": user is not None and can_change and (staff or is_member),
             "can_cancel": staff,
         }
-        if staff:
-            out["riding_cart_labels"] = [g["label"] for g in rides]
+        if user and rides:
+            out["cart_return_at"] = max(g["due_at"] for g in rides)
         return out
 
     by_time = {domain.hhmm(b["tee_time"].astimezone(zone).time()): b for b in bookings}
@@ -927,7 +941,12 @@ def tee_sheet(conn, user: dict | None, date_text: object) -> dict:
         booking = by_time.get(label)
         bookable = (booking is None and label in grid and user is not None
                     and (day >= today if staff else (not past and day <= window_end)))
+        due = tee + settings["round"]
+        busy = {r["id"] for r in scheduled if r["starts_at"] < due and tee < r["due_at"]}
+        next_return = min((r["due_at"] for r in scheduled if r["id"] not in overdue
+                           and r["starts_at"] <= tee < r["due_at"]), default=None)
         slots.append({"time": label, "starts_at": tee, "past": past, "bookable": bookable,
+                      "carts_free": len(fleet - overdue - busy), "cart_due": due, "next_cart_return": next_return,
                       "booking": booking_json(booking, past) if booking else None})
     return {"date": day.isoformat(), "today": today.isoformat(), "booking_window_days": settings["booking_window_days"],
             "slots": slots}

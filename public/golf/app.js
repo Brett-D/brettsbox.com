@@ -582,8 +582,7 @@
         + `<span class="seat-open" aria-hidden="true">${icon("plus")}</span>`.repeat(booking.open_spots);
       if (booking.open_spots) meta.push(`<span class="open-note">${plural(booking.open_spots, "open spot")}</span>`);
       if (booking.riding_carts) {
-        const labels = booking.riding_cart_labels?.length ? ` · ${booking.riding_cart_labels.join(", ")}` : "";
-        meta.push(`<span class="tag">${icon("cart")}${plural(booking.riding_carts, "riding cart")}${esc(labels)}</span>`);
+        meta.push(`<span class="tag">${icon("cart")}${plural(booking.riding_carts, "riding cart")}${booking.cart_return_at ? ` · Due ~${esc(fmtClock(booking.cart_return_at))}` : ""}</span>`);
       }
       if (booking.can_join && !staff) actions.push(button("Join", "join", { booking: booking.id }, "primary"));
       if (booking.is_member || staff) actions.push(button("Edit", "slot", { time: slot.time, label: `Edit the ${fmtSlot(slot.time)} booking` }, "tonal"));
@@ -656,18 +655,22 @@
     return `${fmtDay(state.sheet.date, "long")} · ${fmtSlot(slot.time)}`;
   }
 
+  function cartAvailability(slot) {
+    return `<p class="hint">${plural(slot.carts_free, "cart")} free for the full round. Estimated return for this tee time: ${esc(fmtWhen(slot.cart_due))}.${slot.next_cart_return ? ` Next expected return from a group out at this tee time: ${esc(fmtWhen(slot.next_cart_return))}.` : ""}</p>`;
+  }
+
   function openBook(time) {
     if (!state.user) return openAccount();
     const slot = state.sheet.slots.find((s) => s.time === time);
     const staff = isStaff();
     openSheet({
       title: "Book a tee time",
-      context: { captain: null, maxRows: 4 },
+      context: { captain: null, maxRows: 4, cartsFree: slot.carts_free },
       body: `
         <p class="lede">${esc(whenText(slot))}</p>
         ${staff ? `${pickerField("captain", "Booking for (leave empty to book for yourself)")}<p class="hint" id="captain-note">Booking for: you</p>` : ""}
         <div class="field"><span class="label" id="size-label">Players</span>${choiceSeg("party-size", countOptions(4), 1, "size-label", "party-size")}</div>
-        <div class="field"><span class="label" id="riding-label">Riding carts</span>${choiceSeg("riding", ridingOptions(1), 0, "riding-label")}</div>
+        <div class="field"><span class="label" id="riding-label">Riding carts</span>${choiceSeg("riding", ridingOptions(Math.min(1, slot.carts_free)), 0, "riding-label")}${cartAvailability(slot)}</div>
         <div class="party" id="party">${partyRow({ kind: "me", name: staff ? "Lead player" : `${state.user.full_name} (you)`, removable: false })}</div>
         ${staff ? `<div class="row">${button(`${icon("plus")}Add from player list`, "add-known", {}, "tonal")}</div>` : ""}
         <p class="hint">Each player can choose rental clubs and a pull cart. Rentals are held from the tee time for ${esc(roundLength())}.</p>`,
@@ -751,7 +754,7 @@
       }).join("");
       const open = `<div class="list-item plain"><span class="seat-open" aria-hidden="true">${icon("plus")}</span><span><strong>${plural(booking.open_spots, "open spot")}</strong></span></div>`;
       body = `<div class="list">${rows}${booking.open_spots ? open : ""}</div>
-        ${booking.riding_carts ? `<p><span class="tag">${icon("cart")}${plural(booking.riding_carts, "riding cart")}${esc(booking.riding_cart_labels?.length ? ` · ${booking.riding_cart_labels.join(", ")}` : "")}</span></p>` : ""}`;
+        ${booking.riding_carts ? `<p><span class="tag">${icon("cart")}${plural(booking.riding_carts, "riding cart")}${booking.cart_return_at ? ` · Due ~${esc(fmtWhen(booking.cart_return_at))}` : ""}</span></p>` : ""}`;
       const me = booking.players.find((player) => player.is_me);
       if (booking.can_join && !staff) actions.push(button("Join this group", "join", { booking: booking.id }, "primary"));
       if (me?.can_edit) actions.push(button("Edit my rentals", "player", { booking: booking.id, player: me.id }, "primary"));
@@ -800,7 +803,7 @@
       title: "Riding carts",
       body: `
         <p class="lede">${esc(whenText(slot))}</p>
-        <div class="field"><span class="label" id="carts-label">Riding carts for this group</span>${choiceSeg("count", ridingOptions(players), booking.riding_carts || 0, "carts-label")}</div>
+        <div class="field"><span class="label" id="carts-label">Riding carts for this group</span>${choiceSeg("count", ridingOptions(Math.min(players, booking.riding_carts + slot.carts_free)), booking.riding_carts || 0, "carts-label")}${cartAvailability(slot)}</div>
         <p class="hint">Up to one cart per player. Carts are held for ${esc(roundLength())} from the tee time.</p>`,
       submit: "Save carts",
       onSubmit: async (form) => {
@@ -1731,8 +1734,9 @@
     if (size) size.checked = true;
     const riding = $("#riding-seg", sheetForm);
     if (riding) {
-      const current = Math.min(Number(sheetForm.elements.riding?.value || 0), count);
-      riding.outerHTML = choiceSeg("riding", ridingOptions(Math.max(count, 1)), current, "riding-label");
+      const max = Math.min(count, sheetState.cartsFree);
+      const current = Math.min(Number(sheetForm.elements.riding?.value || 0), max);
+      riding.outerHTML = choiceSeg("riding", ridingOptions(max), current, "riding-label");
     }
   }
 

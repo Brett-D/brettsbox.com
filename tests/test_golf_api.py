@@ -239,7 +239,9 @@ class RentalTests(GolfDatabaseTest):
             "Max": ("none", True, ["Pull cart 02"]),
             "Kim": ("none", False, []),
         })
-        self.assertEqual(self.sheet_slot(self.staff, "09:00")["booking"]["riding_cart_labels"], ["Cart 01"])
+        slot = self.sheet_slot(self.staff, "09:00")
+        self.assertEqual(slot["booking"]["riding_carts"], 1)
+        self.assertEqual(slot["booking"]["cart_return_at"], slot["cart_due"])
 
     def test_a_rental_shortage_cancels_the_whole_booking(self):
         self.set_counts(club_sets_left=1)
@@ -257,6 +259,13 @@ class RentalTests(GolfDatabaseTest):
         self.set_counts(riding_cart_count=1)
         self.assertEqual(self.book(self.signup("Alex Rivera"), "09:00", riding_carts=1)[0], 201)
         sam = self.signup("Sam Ortiz")
+        early = self.sheet_slot(sam, "08:00")
+        self.assertEqual(early["carts_free"], 0)  # available at 8 but reserved before this round ends
+        self.assertIsNone(early["next_cart_return"])
+        during = self.sheet_slot(sam, "10:00")
+        self.assertEqual(during["carts_free"], 0)
+        self.assertEqual(during["next_cart_return"], self.sheet_slot(sam, "11:30")["starts_at"])
+        self.assertEqual(self.sheet_slot(sam, "11:30")["carts_free"], 1)
         self.assertEqual(self.book(sam, "10:00", riding_carts=1)[0], 409)
         booking_id = self.book(sam, "10:00")[1]["booking_id"]
         status, payload = sam.put(f"/bookings/{booking_id}/riding-carts", {"count": 1})
