@@ -17,7 +17,8 @@ def main():
     deadline = time.monotonic() + max(0, args.wait)
     while True:
         try:
-            request = urllib.request.Request(args.url, headers={"Host": "brettsbox.com"})
+            # A named client: Cloudflare rejects Python's default user agent on the public site.
+            request = urllib.request.Request(args.url, headers={"Host": "brettsbox.com", "User-Agent": "brettsbox-golf-health"})
             timeout = min(3, max(0.1, deadline - time.monotonic())) if args.wait > 0 else 3
             with opener.open(request, timeout=timeout) as response:
                 if response.status != 200 or response.headers.get_content_type() != "application/json":

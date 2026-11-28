@@ -64,6 +64,47 @@ class HealthCheck(unittest.TestCase):
         self.assertNotEqual(self.check_response(b"{}", wait=0.1).returncode, 0)
 
 
+class UptimeCheck(unittest.TestCase):
+    def run_check(self, page: bytes, api_status: int = 200):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.headers.get("User-Agent", "").startswith("Python-urllib"):
+                    status, kind, body = 403, "text/html", b"blocked"  # what Cloudflare does
+                elif self.path == "/golf/":
+                    status, kind, body = 200, "text/html", page
+                else:
+                    status, kind, body = api_status, "application/json", json.dumps(APP).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", kind)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                return subprocess.run(
+                    [sys.executable, str(DEPLOY / "uptime-check.py"), "--wait", "0", f"http://127.0.0.1:{server.server_port}"],
+                    capture_output=True, text=True, timeout=20,
+                )
+            finally:
+                server.shutdown()
+                thread.join()
+
+    def test_up_only_when_the_app_page_and_api_both_answer(self):
+        app_page = (ROOT / "public" / "golf" / "index.html").read_bytes()
+        self.assertEqual(self.run_check(app_page).returncode, 0)
+        wrong_page = self.run_check((ROOT / "public" / "404.html").read_bytes())
+        self.assertNotEqual(wrong_page.returncode, 0)
+        self.assertIn("not the tee sheet", wrong_page.stderr)
+        api_down = self.run_check(app_page, api_status=502)
+        self.assertNotEqual(api_down.returncode, 0)
+        self.assertIn("/api/golf/app", api_down.stderr)
+
+
 class NginxApply(unittest.TestCase):
     def apply(self, listeners, active=True):
         with tempfile.TemporaryDirectory() as tmp:

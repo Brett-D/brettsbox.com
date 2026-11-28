@@ -217,6 +217,17 @@ bash /srv/brettsbox/deploy/setup.sh
 bash /srv/brettsbox/deploy/golf-doctor.sh
 ```
 
+## Uptime alerts
+
+`.github/workflows/uptime.yml` runs every 15 minutes on GitHub Actions (free for this public repo).
+`deploy/uptime-check.py` loads `https://brettsbox.com/golf/` and checks for a real booking-API answer,
+retrying for about a minute. If either still fails, the workflow opens one **outage** issue (GitHub
+emails repository watchers) and closes it automatically once the site answers again. Run it any time
+from **Actions → Uptime → Run workflow**, or locally with `python3 deploy/uptime-check.py https://brettsbox.com`.
+Scheduled runs can be delayed by a few minutes, and GitHub pauses them after 60 days without
+repository activity; re-enable the workflow if that happens. This only alerts; it does not keep the
+site up on its own (see the backup and restore notes below).
+
 ## Backups and restore
 
 `golf-backup.timer` runs `pg_dump` every night around 02:30 into `/var/backups/brettsbox-golf/` (root only,
