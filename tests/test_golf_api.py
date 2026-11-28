@@ -128,6 +128,23 @@ class StaffRecoveryTests(GolfDatabaseTest):
 
 
 class BookingTests(GolfDatabaseTest):
+    def test_staff_note_follows_only_its_course_date_and_can_be_cleared(self):
+        path = f"/course-notes/{self.tomorrow}"
+        player = self.signup("Casey Player")
+        notice = {"note": "Walking only today due to rain."}
+        self.assertEqual(Client().put(path, notice)[0], 401)
+        self.assertEqual(player.put(path, notice)[0], 403)
+        self.staff.ok("PUT", path, notice)
+        self.assertEqual(self.staff.put(path, {"note": "x" * 501})[0], 400)
+        def note(day):
+            return Client().ok("GET", "/tee-sheet", query=f"date={day}")["course_note"]
+        self.assertEqual(note(self.tomorrow), notice["note"])
+        self.assertIsNone(note(self.today))
+        self.staff.ok("PUT", path, {"note": "Cart paths only."})
+        self.assertEqual(note(self.tomorrow), "Cart paths only.")
+        self.staff.ok("PUT", path, {"note": ""})
+        self.assertIsNone(note(self.tomorrow))
+
     def test_online_request_is_a_private_preference_not_a_payment(self):
         lead = self.signup("Lead Golfer")
         self.assertEqual(self.book(lead, payment_preference="paid")[0], 400)

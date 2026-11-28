@@ -18,6 +18,7 @@ from psycopg.rows import dict_row
 
 import domain
 import security
+import weather
 from domain import RuleError
 
 SESSION_DAYS = 30
@@ -872,11 +873,26 @@ def undo_check_in(conn, user: dict, booking_player_id: int) -> None:
 
 # --------------------------------------------------------------------------- tee sheet
 
+def save_course_note(conn, date_text, payload):
+    day = domain.parse_date(date_text)
+    require("note" in payload and isinstance(payload["note"], str), 400, "Provide note text, or an empty string to clear it")
+    note = domain.clean_text(payload["note"], "Course note", 500, required=False)
+    with conn.transaction(), conn.cursor() as cur:
+        if note:
+            cur.execute("INSERT INTO golf_course_notes (course_date, note) VALUES (%s, %s) "
+                        "ON CONFLICT (course_date) DO UPDATE SET note = excluded.note", (day, note))
+        else:
+            cur.execute("DELETE FROM golf_course_notes WHERE course_date = %s", (day,))
+    return {"date": day, "note": note}
+
+
 def tee_sheet(conn, user: dict | None, date_text: object) -> dict:
     day = domain.parse_date(date_text)
     staff, me = is_staff(user), user["player_id"] if user else None
     with conn.cursor() as cur:
         settings = load_settings(cur)
+        cur.execute("SELECT note FROM golf_course_notes WHERE course_date = %s", (day,))
+        course_note = cur.fetchone()
         zone = settings["zone"]
         start = datetime.combine(day, time(0), zone)
         end = datetime.combine(day + timedelta(days=1), time(0), zone)
@@ -1001,7 +1017,7 @@ def tee_sheet(conn, user: dict | None, date_text: object) -> dict:
                       "carts_free": len(fleet - overdue - busy), "cart_due": due, "next_cart_return": next_return,
                       "booking": booking_json(booking, past) if booking else None})
     return {"date": day.isoformat(), "today": today.isoformat(), "booking_window_days": settings["booking_window_days"],
-            "slots": slots}
+            "slots": slots, "daylight": weather.daylight(day), "course_note": course_note["note"] if course_note else None}
 
 
 # --------------------------------------------------------------------------- inventory
