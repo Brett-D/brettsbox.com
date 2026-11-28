@@ -93,10 +93,12 @@ to publish a banner such as “Walking only today.” Everyone sees it for that 
 booking, joining and moving a group. Save an empty note to remove it. Notes are advisories and
 do not cancel cart reservations or block new ones.
 
-The tee sheet opens with a **Weather** card (Newport airport conditions, illustrated National Weather
-Service forecast, rain chance and wind) and a **Sunshine** card: an arc showing today’s sun position,
-daylight left, and estimated sunrise, sunset and daylight length for the selected date in Pacific
-time. The illustrations are inline SVG, so the strict CSP still allows only same-site images.
+The top bar shows a compact Newport **weather chip** (icon and temperature; the summary too on wider
+screens). Tap it for the full panel: Newport airport conditions, the illustrated National Weather
+Service forecast with rain chance and wind, and, on the tee sheet, a **Sunshine** arc with today’s
+sun position, daylight left, and estimated sunrise, sunset and daylight length for the selected
+date. The tee-sheet header also shows a one-line sunrise/sunset summary, in Pacific time.
+The illustrations are inline SVG, so the strict CSP still allows only same-site images.
 Booking does not wait for weather requests; an outage shows a short notice instead.
 
 The tee sheet opens in Classic. Select **Modern** for an inline month calendar beside the schedule
@@ -255,7 +257,7 @@ GOLF_DATABASE_URL=postgresql://postgres:golf@127.0.0.1:55432/postgres GOLF_BOOTS
 ```
 
 When changing the golf shell, bump the three `?v=` values together in `public/golf/index.html`.
-That number is also the version shown at the bottom of every page (“Tee Sheet · Version 17”), so
+That number is also the version shown at the bottom of every page (“Tee Sheet · Version 18”), so
 staff can confirm which release a device is running after a reload.
 The HTML is revalidated; the release URLs bypass older cached scripts and styles. The app registers
 the worker with the same version, and the worker precaches those exact URLs for offline use.
