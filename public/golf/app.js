@@ -536,21 +536,75 @@
   const pacificClock = (iso) => new Date(iso).toLocaleTimeString(undefined, {
     timeZone: "America/Los_Angeles", hour: "numeric", minute: "2-digit",
   });
+  const span = (minutes) => `${Math.floor(minutes / 60)}h ${Math.round(minutes % 60)}m`;
+
+  // Weather art is inline SVG: the CSP allows images from this site only.
+  const rays = (cx, cy, r1, r2) => Array.from({ length: 8 }, (_, i) => {
+    const a = (i * Math.PI) / 4;
+    const at = (r) => [(cx + r * Math.cos(a)).toFixed(1), (cy + r * Math.sin(a)).toFixed(1)];
+    const [x1, y1] = at(r1), [x2, y2] = at(r2);
+    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+  }).join("");
+  const sunArt = (cx, cy, r) => `<g class="wx-sun"><g class="wx-rays">${rays(cx, cy, r + 4, r + 9)}</g><circle cx="${cx}" cy="${cy}" r="${r}"/></g>`;
+  const moonArt = (cx, cy, r) => `<path class="wx-moon" d="M${cx} ${cy - r}A${r} ${r} 0 0 0 ${cx} ${cy + r}A${r * 1.3} ${r * 1.3} 0 0 1 ${cx} ${cy - r}Z"/>`;
+  const cloudArt = (dx = 0, dy = 0, extra = "") => `<g class="wx-cloud ${extra}" transform="translate(${dx} ${dy})">
+    <circle cx="24" cy="40" r="9"/><circle cx="36" cy="33" r="12"/><circle cx="46" cy="41" r="8"/><rect x="16" y="40" width="38" height="10" rx="5"/></g>`;
+  const WEATHER_ART = {
+    "clear-day": () => sunArt(32, 32, 12),
+    "clear-night": () => `${moonArt(34, 32, 15)}<circle class="wx-star" cx="14" cy="16" r="2"/><circle class="wx-star" cx="50" cy="14" r="1.6"/><circle class="wx-star" cx="52" cy="46" r="1.8"/>`,
+    "partly-day": () => `${sunArt(24, 22, 9)}${cloudArt(4, 4)}`,
+    "partly-night": () => `${moonArt(26, 22, 11)}${cloudArt(4, 4)}`,
+    cloudy: () => `${cloudArt(-6, -8, "back")}${cloudArt(4, 2)}`,
+    rain: () => `${cloudArt(0, -6)}<g class="wx-rain"><line x1="24" y1="50" x2="21" y2="58"/><line x1="34" y1="50" x2="31" y2="58"/><line x1="44" y1="50" x2="41" y2="58"/></g>`,
+    storm: () => `${cloudArt(0, -6)}<path class="wx-bolt" d="M34 44l-8 12h7l-3 8 10-13h-7l4-7z"/>`,
+    snow: () => `${cloudArt(0, -6)}<g class="wx-snow"><circle cx="24" cy="53" r="2.5"/><circle cx="34" cy="57" r="2.5"/><circle cx="44" cy="53" r="2.5"/></g>`,
+    fog: () => `${cloudArt(0, -8)}<g class="wx-fog"><line x1="14" y1="50" x2="50" y2="50"/><line x1="20" y1="57" x2="56" y2="57"/></g>`,
+    wind: () => `<g class="wx-wind"><path d="M8 26h34a7 7 0 1 0-7-7"/><path d="M8 36h44a7 7 0 1 1-7 7"/><path d="M8 46h22"/></g>`,
+  };
+  function weatherKind(text, daytime) {
+    const t = String(text || "").toLowerCase();
+    if (/thunder|t-storm/.test(t)) return "storm";
+    if (/snow|sleet|flurr|ice|hail/.test(t)) return "snow";
+    if (/rain|shower|drizzle/.test(t)) return "rain";
+    if (/fog|haze|mist|smoke/.test(t)) return "fog";
+    if (/partly|mostly sunny|mostly clear|few clouds|scattered/.test(t)) return daytime ? "partly-day" : "partly-night";
+    if (/cloud|overcast/.test(t)) return "cloudy";
+    if (/wind|breez|gust/.test(t)) return "wind";
+    return daytime ? "clear-day" : "clear-night";
+  }
+  const weatherArt = (text, daytime, size = "") =>
+    `<span class="wx-icon ${size}" aria-hidden="true"><svg viewBox="0 0 64 64">${WEATHER_ART[weatherKind(text, daytime)]()}</svg></span>`;
+  const NWS_LINK = '<a href="https://forecast.weather.gov/MapClick.php?lat=44.6368&amp;lon=-124.0535">National Weather Service forecast</a>';
+  const WEATHER_TITLE = '<h2 class="widget-title">Weather · Newport, OR</h2>';
+
   let outlook, outlookRequest, outlookExpires = 0;
   function renderOutlook(data) {
     const obs = data?.observation;
+    const periods = data?.forecast?.filter((p) => Date.parse(p.end) > Date.now()) || [];
+    if (!obs && !periods.length) return `${WEATHER_TITLE}<p class="muted">Weather is unavailable right now. Booking still works.</p>${NWS_LINK}`;
+    const first = periods[0];
     const stamp = obs && new Date(obs.at);
     const recent = stamp && Date.now() - stamp.getTime() < 3 * 3600000;
-    const periods = data?.forecast?.filter((p) => Date.parse(p.end) > Date.now()) || [];
-    return `<p>${obs ? `<b>${recent ? "Current conditions" : "Last observation"}</b> · ${esc(obs.description || "Conditions not reported")}${obs.fahrenheit == null ? "" : ` · ${esc(obs.fahrenheit)}°F`}
-      <small> · Newport airport, ${esc(stamp.toLocaleString(undefined, {timeZone: "America/Los_Angeles", month: "short", day: "numeric", hour: "numeric", minute: "2-digit"}))} PT</small>` : "Current conditions unavailable."}</p>
-      <h3>Forecast</h3>${periods.length ? `<ul class="golf-forecast">${periods.map((p) => `<li><b>${esc(p.name)}</b>
-        <span>${esc(p.temperature)}°${esc(p.unit)} · ${esc(p.summary)}</span></li>`).join("")}</ul>` : "<p>Forecast unavailable.</p>"}
-      <a href="https://forecast.weather.gov/MapClick.php?lat=44.6368&amp;lon=-124.0535">National Weather Service forecast</a>`;
+    const temp = obs?.fahrenheit ?? first?.temperature;
+    const summary = obs?.description || first?.summary || "";
+    const daytime = data.is_day ?? first?.daytime ?? true;
+    const meta = obs
+      ? [`${recent ? "Now" : "Last report"} · Newport airport ${pacificClock(obs.at)} PT`, obs.wind_mph == null ? "" : `Wind ${obs.wind_mph} mph`]
+      : [`Forecast · ${first.name}`];
+    return `${WEATHER_TITLE}
+      <div class="wx-now">${weatherArt(summary, daytime, "lg")}
+        <div><p class="wx-temp">${temp == null ? "—" : esc(temp)}°</p><p class="wx-desc">${esc(summary || "Conditions not reported")}</p>
+        <p class="hint">${esc(meta.filter(Boolean).join(" · "))}</p></div></div>
+      ${periods.length ? `<ul class="wx-forecast" aria-label="Forecast">${periods.map((p) => `<li>
+        <span class="wx-name">${esc(p.name)}</span>${weatherArt(p.summary, p.daytime)}
+        <b>${esc(p.temperature)}°</b><span class="wx-rain-chance">${p.precip ? `${esc(p.precip)}% rain` : "&nbsp;"}</span>
+        <span class="sr-only">${esc(p.summary)}</span></li>`).join("")}</ul>` : '<p class="muted">Forecast unavailable.</p>'}
+      ${NWS_LINK}`;
   }
 
   function refreshOutlook() {
     const target = $("#golf-weather", main);
+    if (!target) return;
     if (Date.now() < outlookExpires) { target.innerHTML = renderOutlook(outlook); return; }
     if (!outlookRequest) {
       outlookRequest = fetch("/api/golf/weather", { credentials: "omit" }).then((response) => {
@@ -568,18 +622,46 @@
     outlookRequest.then(() => { if (target.isConnected) target.innerHTML = renderOutlook(outlook); });
   }
 
+  function sunWidget(sheet) {
+    const light = sheet.daylight;
+    if (!light) return "";
+    const rise = Date.parse(light.rise), set = Date.parse(light.set), now = Date.now();
+    const today = sheet.date === sheet.today;
+    const up = today && now > rise && now < set;
+    const f = today ? clamp((now - rise) / (set - rise), 0, 1) : 0.5;
+    const theta = Math.PI * (1 - f);
+    const x = (100 + 80 * Math.cos(theta)).toFixed(1), y = (95 - 80 * Math.sin(theta)).toFixed(1);
+    const status = !today ? `Estimated for ${fmtDate(sheet.date)}`
+      : up ? `${span((set - now) / 60000)} of daylight left`
+      : now < rise ? `Sunrise in ${span((rise - now) / 60000)}` : "The sun has set";
+    return `<h2 class="widget-title">Sunshine</h2>
+      <svg class="sun-arc" viewBox="0 0 200 110" role="img" aria-label="${esc(status)}">
+        <path class="sun-track" d="M20 95A80 80 0 0 1 180 95"/>
+        ${today && f > 0 ? `<path class="sun-done" d="M20 95A80 80 0 0 1 ${x} ${y}"/>` : ""}
+        <line class="sun-horizon" x1="6" y1="95" x2="194" y2="95"/>
+        ${up || !today ? `<g class="wx-sun"><circle cx="${x}" cy="${y}" r="9"/></g>` : ""}
+      </svg>
+      <p class="sun-status"><b>${esc(status)}</b></p>
+      <dl class="sun-times">
+        <div><dt>Sunrise</dt><dd>${esc(pacificClock(light.rise))}</dd></div>
+        <div><dt>Sunset</dt><dd>${esc(pacificClock(light.set))}</dd></div>
+        <div><dt>Daylight</dt><dd>${esc(span(light.minutes))}</dd></div>
+      </dl>
+      <p class="hint">Pacific time, estimated for Newport.</p>`;
+  }
+
   function renderTee() {
     const sheet = state.sheet;
-    const weatherOpen = $("#course-outlook", main)?.open;
-    const light = sheet.daylight;
     const sellExpanded = $("#tee-sell-button", main)?.getAttribute("aria-expanded") === "true";
     const modern = state.layout === "modern";
     main.dataset.layout = state.layout;
     const openTimes = sheet.slots.filter((slot) => slot.bookable).length;
     const openSpots = sheet.slots.reduce((sum, slot) => sum + (slot.booking && !slot.past ? slot.booking.open_spots : 0), 0);
     main.innerHTML = `
+      <section class="tee-hero">
       <div class="tee-top">
-        <div><p class="eyebrow">${esc(fmtDay(sheet.date, "long"))}</p><h1>Tee sheet</h1></div>
+        <div><p class="eyebrow">${esc(fmtDay(sheet.date, "long"))}</p><h1>Tee sheet</h1>
+          <p class="hero-sub">Newport, Oregon${state.user ? ` · ${plural(openTimes, "open tee time")}` : ""}</p></div>
         <div class="actions">
           ${isStaff() ? `<button type="button" class="btn btn-primary" id="tee-sell-button" data-action="tee-sell"
             aria-controls="tee-shop" aria-expanded="${sellExpanded}">Sell</button>` : ""}
@@ -589,13 +671,13 @@
       </div>
       ${courseBanner(sheet)}
       ${isStaff() ? button(sheet.course_note ? "Edit course note" : "Add course note", "course-note", {}, "quiet") : ""}
+      <div class="conditions">
+        <article class="widget" id="golf-weather" aria-live="polite">${Date.now() < outlookExpires ? renderOutlook(outlook)
+          : `${WEATHER_TITLE}<div class="wx-skeleton" aria-label="Loading weather"></div>`}</article>
+        <article class="widget sun-widget">${sunWidget(sheet)}</article>
+      </div>
+      </section>
       ${isStaff() ? `<section class="card tee-shop" id="tee-shop" aria-label="Sell and pay" ${sellExpanded ? "" : "hidden"}>${sellTiles()}</section>` : ""}
-      <details class="course-outlook" id="course-outlook" ${weatherOpen ? "open" : ""}>
-        <summary>Newport, Oregon · Weather &amp; daylight</summary>
-        ${light ? `<p><b>${esc(fmtDate(sheet.date))} daylight</b> · Sunrise ${esc(pacificClock(light.rise))} · Sunset ${esc(pacificClock(light.set))} PT
-          · ${Math.floor(light.minutes / 60)}h ${light.minutes % 60}m of daylight (estimated)</p>` : ""}
-        <div id="golf-weather"><p>Loading Newport weather…</p></div>
-      </details>
       <div class="layout-switch" role="group" aria-label="Tee sheet layout">${["classic", "modern"].map((layout) =>
         `<button class="btn" type="button" data-action="layout" data-layout="${layout}" aria-pressed="${layout === state.layout}">${layout === "classic" ? "Classic" : "Modern"}</button>`).join("")}</div>
       <div class="${modern ? "workspace" : ""}">
@@ -611,9 +693,7 @@
         ${hourJumps(sheet)}
         <ol class="slots" aria-label="Tee times">${sheet.slots.map(renderSlot).join("")}</ol>
       </div></div></div>`;
-    const outlookPanel = $("#course-outlook", main);
-    if (outlookPanel.open) refreshOutlook();
-    outlookPanel.addEventListener("toggle", () => { if (outlookPanel.isConnected && outlookPanel.open) refreshOutlook(); });
+    refreshOutlook();
     $(".day[aria-current]", main)?.scrollIntoView({ block: "nearest", inline: "center" });
     if (sheet.date === sheet.today && state.scrolledFor !== sheet.date) {
       state.scrolledFor = sheet.date;

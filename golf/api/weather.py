@@ -5,6 +5,7 @@ from threading import Lock
 from time import monotonic
 from urllib.error import URLError
 from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
 import json
 import logging
 
@@ -48,12 +49,18 @@ def _nws(url, extract):
 def outlook():
     def observation(p):
         temp = p["temperature"]["value"]
+        wind = (p.get("windSpeed") or {}).get("value")
         return {"at": p["timestamp"], "description": p["textDescription"],
-                "fahrenheit": round(temp * 9/5 + 32) if temp is not None else None}
+                "fahrenheit": round(temp * 9/5 + 32) if temp is not None else None,
+                "wind_mph": round(wind * 0.621371) if wind is not None else None}
 
     def forecast(p):
         return [{"start": row["startTime"], "end": row["endTime"], "name": row["name"],
-                 "summary": row["shortForecast"], "temperature": row["temperature"], "unit": row["temperatureUnit"]}
+                 "summary": row["shortForecast"], "temperature": row["temperature"], "unit": row["temperatureUnit"],
+                 "daytime": row.get("isDaytime", True), "wind": row.get("windSpeed"),
+                 "precip": (row.get("probabilityOfPrecipitation") or {}).get("value")}
                 for row in p["periods"][:7]]
 
-    return {"observation": _nws(OBSERVATION, observation), "forecast": _nws(FORECAST, forecast)}
+    light = daylight(datetime.now(ZoneInfo("America/Los_Angeles")).date())
+    return {"observation": _nws(OBSERVATION, observation), "forecast": _nws(FORECAST, forecast),
+            "is_day": light["rise"] <= datetime.now(timezone.utc) < light["set"]}
