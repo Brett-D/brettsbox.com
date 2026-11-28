@@ -85,6 +85,48 @@ class AccountTests(GolfDatabaseTest):
         return next(p for p in self.staff.ok("GET", "/products")["products"] if p["code"] == code)
 
 
+class StaffRecoveryTests(GolfDatabaseTest):
+    def recover(self):
+        import migrate
+        return migrate.migrate(self.dsn, quiet=True, directory=migrate.STAFF_RECOVERY)
+
+    def test_recovery_promotes_only_target_preserves_login_and_does_not_replay(self):
+        target = self.signup("Recovery Owner", "brett@agatebeachgolf.net")
+        other = self.signup("Other Player")
+        before = self.sql("SELECT password_hash FROM golf_users WHERE email = %s", (target.email,))
+        self.assertEqual(target.get("/players")[0], 403)
+
+        self.assertEqual(self.recover(), ["001_recover_course_staff.sql"])
+        self.assertEqual(target.get("/players")[0], 200)
+        self.assertEqual(other.get("/players")[0], 403)
+        self.assertEqual(self.sql("SELECT password_hash FROM golf_users WHERE email = %s", (target.email,)), before)
+        login = Client()
+        login.ok("POST", "/auth/login", {"email": target.email, "password": "correct horse battery"})
+        self.assertTrue(login.ok("GET", "/app")["user"]["is_staff"])
+
+        self.sql("UPDATE golf_users SET role = 'user' WHERE email = %s", (target.email,))
+        self.assertEqual(self.recover(), [])
+        self.assertEqual(target.get("/players")[0], 403)
+
+    def test_missing_account_fails_without_recording_and_can_be_retried(self):
+        import psycopg
+        with self.assertRaisesRegex(psycopg.errors.RaiseException, "requires the existing account"):
+            self.recover()
+        self.assertEqual(self.sql("SELECT filename FROM golf_schema_migrations WHERE filename = %s",
+                                  ("001_recover_course_staff.sql",)), [])
+        self.assertTrue(self.staff.ok("GET", "/app")["user"]["is_staff"])
+        target = self.signup("Recovery Owner", "brett@agatebeachgolf.net")
+        self.assertEqual(self.recover(), ["001_recover_course_staff.sql"])
+        self.assertTrue(target.ok("GET", "/app")["user"]["is_staff"])
+
+    def test_existing_staff_account_is_recorded_without_error(self):
+        target = self.signup("Recovery Owner", "brett@agatebeachgolf.net")
+        self.sql("UPDATE golf_users SET role = 'staff' WHERE email = %s", (target.email,))
+        self.assertEqual(self.recover(), ["001_recover_course_staff.sql"])
+        self.assertEqual(self.recover(), [])
+        self.assertTrue(target.ok("GET", "/app")["user"]["is_staff"])
+
+
 class BookingTests(GolfDatabaseTest):
     def test_bookings_hold_one_to_four_players(self):
         alex = self.signup("Alex Rivera")

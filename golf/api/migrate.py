@@ -7,6 +7,7 @@ single transaction together with its record.
 """
 from __future__ import annotations
 
+import argparse
 import os
 import sys
 from pathlib import Path
@@ -14,6 +15,7 @@ from pathlib import Path
 import psycopg
 
 MIGRATIONS = Path(__file__).resolve().parent / "migrations"
+STAFF_RECOVERY = Path(__file__).resolve().parent / "staff_recovery"
 LOCK_KEY = 4270000
 # A database that already has the initial schema but no record of it (created before the record
 # existed) gets the record instead of a second, failing run of the migration.
@@ -26,7 +28,7 @@ def text(value) -> str:
     return value.decode("utf-8") if isinstance(value, (bytes, bytearray, memoryview)) else str(value)
 
 
-def migrate(dsn: str, quiet: bool = False) -> list[str]:
+def migrate(dsn: str, quiet: bool = False, *, directory: Path = MIGRATIONS) -> list[str]:
     applied_now = []
     # UTF-8 even on an SQL_ASCII database, where text would otherwise come back as bytes and no
     # recorded filename would ever match.
@@ -42,7 +44,7 @@ def migrate(dsn: str, quiet: bool = False) -> list[str]:
                 """
             )
             done = {text(row[0]) for row in conn.execute("SELECT filename FROM golf_schema_migrations")}
-            for path in sorted(MIGRATIONS.glob("*.sql")):
+            for path in sorted(directory.glob("*.sql")):
                 if path.name in done:
                     continue
                 if path.name == BASELINE[0] and record_existing_baseline(conn):
@@ -75,11 +77,15 @@ def record_existing_baseline(conn) -> bool:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--staff-recovery", action="store_true",
+                        help="apply reviewed, one-time staff recovery requests instead of schema migrations")
+    args = parser.parse_args()
     dsn = os.environ.get("GOLF_DATABASE_URL")
     if not dsn:
         print("GOLF_DATABASE_URL is required", file=sys.stderr)
         return 1
-    applied = migrate(dsn)
+    applied = migrate(dsn, directory=STAFF_RECOVERY if args.staff_recovery else MIGRATIONS)
     print("Golf database is up to date" if not applied else f"Golf database migrated ({len(applied)} file(s))")
     return 0
 

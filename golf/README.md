@@ -103,6 +103,25 @@ set -a; . /etc/brettsbox/golf.env; set +a
 /opt/brettsbox-golf/venv/bin/python /opt/brettsbox-golf/api/manage_staff.py promote someone@example.com
 ```
 
+### Staff recovery through GitHub
+
+When server-terminal access is unavailable, a reviewed deployment can promote an existing account.
+Numbered SQL requests in `golf/api/staff_recovery/` run after schema migrations during deployment.
+Each request and its filename in `golf_schema_migrations` commit together under the migration lock.
+Successful requests never replay, including after a later intentional demotion. A missing account
+fails deployment explicitly and leaves the request pending for the next deployment attempt.
+
+The initial request promotes `brett@agatebeachgolf.net`, without creating an account, resetting its
+password, or changing other accounts. Sign in with the existing password and refresh the app to see
+Counter, Players and Setup.
+
+For another recovery, add a new uniquely numbered SQL file naming the exact existing account,
+review it, and merge it into `main`. Never edit an applied request, reuse a schema migration filename,
+or include passwords, tokens or database credentials. Account emails in this repository are public.
+GitHub merge access is a server-administration authority: protect `main`, restrict writers and
+require MFA. This recovers staff permissions only, not forgotten passwords or an offline server;
+the server must still be able to pull and deploy from GitHub.
+
 ## Deploying
 
 On the web container (CT 140), as root:
