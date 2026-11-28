@@ -501,9 +501,6 @@ html.is-dragging, html.is-dragging * { cursor: grabbing !important; -webkit-user
 .hour-jumps .eyebrow { text-align: center; font-size: 12px; }
 .btn.hour-jump { display: grid; gap: 2px; padding: 8px 4px; border-radius: var(--r-xs); background: var(--surface); }
 .hour-jump small { font-size: 11px; }
-.layout-switch { display: inline-flex; gap: 4px; padding: 4px; margin-bottom: 16px; border-radius: var(--r-full); background: var(--surface-3); }
-.layout-switch .btn { border: 0; color: var(--on-variant); }
-.layout-switch [aria-pressed="true"] { background: var(--surface); color: var(--primary-ink); box-shadow: var(--shadow-1); }
 .workspace { display: grid; align-items: start; gap: 20px; }
 .workspace > * { min-width: 0; }
 .workspace .stats { margin-inline: 0; padding-inline: 0; }

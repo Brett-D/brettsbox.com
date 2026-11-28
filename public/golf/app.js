@@ -335,7 +335,7 @@
     const themeButton = $("#theme-button");
     themeButton.innerHTML = svg(effective === "dark" ? ICONS.moon : ICONS.sun);
     const label = `Theme: ${THEME_NAMES[choice]}${choice === "system" ? ` (${effective})` : ""}`;
-    themeButton.setAttribute("aria-label", `${label}. Change theme`);
+    themeButton.setAttribute("aria-label", `${label}. Change theme and layout`);
     themeButton.title = label;
     $$('meta[name="theme-color"]').forEach((meta) => meta.setAttribute("content", THEME_COLOURS[effective]));
   }
@@ -344,12 +344,19 @@
     const choice = document.documentElement.dataset.theme || themeChoice();
     openSheet({
       title: "Appearance",
-      body: `<div class="choices" role="radiogroup" aria-label="Theme">${[
+      body: `<h3 class="group-title">Theme</h3>
+        <div class="choices" role="radiogroup" aria-label="Theme">${[
         ["system", "Follows your device's light or dark setting"],
         ["light", "Easiest to read in bright sun"],
         ["dark", "Easier on the eyes indoors and at night"],
       ].map(([value, detail]) => `<label class="choice"><input type="radio" name="theme" value="${value}" data-action="set-theme" ${choice === value ? "checked" : ""}>
         <span><b>${THEME_NAMES[value]}</b><small>${detail}</small></span></label>`).join("")}</div>
+        <h3 class="group-title gap-top">Tee sheet layout</h3>
+        <div class="choices" role="radiogroup" aria-label="Tee sheet layout">${[
+        ["classic", "Classic", "Day strip and full-width tee times"],
+        ["modern", "Modern", "Month calendar beside a compact schedule"],
+      ].map(([value, name, detail]) => `<label class="choice"><input type="radio" name="layout" value="${value}" data-action="set-layout" ${state.layout === value ? "checked" : ""}>
+        <span><b>${name}</b><small>${detail}</small></span></label>`).join("")}</div>
         <p class="hint">Saved on this device.</p>`,
       submit: "Done", cancel: "",
     });
@@ -720,8 +727,6 @@
       ${sunLine(sheet)}
       </section>
       ${isStaff() ? `<section class="card tee-shop" id="tee-shop" aria-label="Sell and pay" ${sellExpanded ? "" : "hidden"}>${sellTiles()}</section>` : ""}
-      <div class="layout-switch" role="group" aria-label="Tee sheet layout">${["classic", "modern"].map((layout) =>
-        `<button class="btn" type="button" data-action="layout" data-layout="${layout}" aria-pressed="${layout === state.layout}">${layout === "classic" ? "Classic" : "Modern"}</button>`).join("")}</div>
       <div class="${modern ? "workspace" : ""}">
       ${modern ? `<aside class="card workspace-calendar">${calendarBody(state.calendarMonth || sheet.date.slice(0, 7))}</aside>` :
         `<nav class="days" aria-label="Choose a day">${dayStrip(sheet)}</nav>`}
@@ -1883,11 +1888,10 @@
     day: (d) => setDate(addDays(state.sheet.date, Number(d.delta))),
     "set-day": (d) => setDate(d.date),
     "pick-date": () => openCalendar(),
-    layout: (d) => {
-      state.layout = d.layout;
-      try { localStorage.setItem("golf-layout", d.layout); } catch { toast("Layout changed for this session only"); }
-      renderTee();
-      $(`[data-action="layout"][data-layout="${d.layout}"]`, main).focus({ preventScroll: true });
+    "set-layout": (_, el) => {
+      state.layout = el.value === "modern" ? "modern" : "classic";
+      try { localStorage.setItem("golf-layout", state.layout); } catch { toast("Layout changed for this session only"); }
+      if (state.view === "tee" && state.sheet) renderTee();
     },
     "calendar-month": (d, el) => {
       const month = new Date(`${el.closest(".month-calendar").dataset.month}-01T12:00:00Z`);

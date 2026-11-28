@@ -101,9 +101,10 @@ date. The tee-sheet header also shows a one-line sunrise/sunset summary, in Paci
 The illustrations are inline SVG, so the strict CSP still allows only same-site images.
 Booking does not wait for weather requests; an outage shows a short notice instead.
 
-The tee sheet opens in Classic. Select **Modern** for an inline month calendar beside the schedule
-on wide screens, or above it on phones. The layout choice stays on this device. Both layouts have
-time shortcuts on the left; tapping one moves to a slot without opening a booking.
+The tee sheet opens in Classic. Tap the sun/moon button in the top bar (**Appearance**) and choose
+**Modern** for an inline month calendar beside the schedule on wide screens, or above it on phones.
+The theme and layout choices stay on this device. Both layouts have time shortcuts on the left;
+tapping one moves to a slot without opening a booking.
 
 Course staff can use **Sell** on the tee sheet, Counter, or Sales screen. Add priced merchandise in
 Setup; punch cards, memberships and range buckets use the existing catalog and pass rules.
@@ -257,7 +258,7 @@ GOLF_DATABASE_URL=postgresql://postgres:golf@127.0.0.1:55432/postgres GOLF_BOOTS
 ```
 
 When changing the golf shell, bump the three `?v=` values together in `public/golf/index.html`.
-That number is also the version shown at the bottom of every page (“Tee Sheet · Version 18”), so
+That number is also the version shown at the bottom of every page (“Tee Sheet · Version 19”), so
 staff can confirm which release a device is running after a reload.
 The HTML is revalidated; the release URLs bypass older cached scripts and styles. The app registers
 the worker with the same version, and the worker precaches those exact URLs for offline use.
