@@ -2166,6 +2166,9 @@
     if (document.visibilityState === "visible" && state.course && !dialog.open) reload().catch(() => {});
   });
 
+  const appVersion = new URL(document.currentScript.src).searchParams.get("v");
+  $("#app-version").textContent = appVersion ? `Tee Sheet · Version ${appVersion}` : "Tee Sheet · Development build";
+
   if ("serviceWorker" in navigator) {
     const release = new URL(document.currentScript.src).search;
     navigator.serviceWorker.register(`/golf/sw.js${release}`, { scope: "/golf/", updateViaCache: "none" })

@@ -276,7 +276,12 @@ svg { flex: none; }
 
 main {
   width: 100%; max-width: 1280px; margin: 0 auto; outline: none;
-  padding: 20px calc(20px + var(--safe-right)) calc(var(--dock) + 40px + var(--safe-bottom)) calc(20px + var(--safe-left));
+  padding: 20px calc(20px + var(--safe-right)) 16px calc(20px + var(--safe-left));
+}
+/* The version sits under the content and keeps the clearance for the floating tab dock. */
+.app-version {
+  padding: 8px 16px calc(var(--dock) + 32px + var(--safe-bottom));
+  color: var(--on-variant); font-size: 13px; font-weight: 550; text-align: center; font-variant-numeric: tabular-nums;
 }
 
 /* ================================================================== buttons */
