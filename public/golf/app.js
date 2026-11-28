@@ -627,25 +627,41 @@
     return outlookRequest.then(() => outlook);
   }
 
-  // Compact header chip: icon and temperature on phones, plus the summary on wider screens.
-  function renderWeatherChip() {
-    const chip = $("#weather-chip");
+  // One slim strip under the top bar: now, the next forecast periods, and today's sun times.
+  const shortPeriod = (name) => String(name).replace(/\b(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday)\b/, (d) => d.slice(0, 3))
+    .replace(/ Night$/, " night").replace(/^This /, "");
+
+  function sunTiles(light) {
+    const rise = Date.parse(light.rise), set = Date.parse(light.set), now = Date.now();
+    const [label, value] = now < rise ? ["Sunrise in", span((rise - now) / 60000)]
+      : now < set ? ["Daylight left", span((set - now) / 60000)] : ["Daylight", span(light.minutes)];
+    return [["Sunrise", pacificClock(light.rise)], ["Sunset", pacificClock(light.set)], [label, value]]
+      .map(([name, time]) => `<div class="cond-tile cond-sun"><small>${esc(name)}</small><b>${esc(time)}</b></div>`).join("");
+  }
+
+  function renderConditionsBar() {
+    const bar = $("#conditions-bar");
+    const loaded = Date.now() < outlookExpires;
     const obs = outlook?.observation;
-    const first = outlook?.forecast?.find((p) => Date.parse(p.end) > Date.now());
+    const periods = outlook?.forecast?.filter((p) => Date.parse(p.end) > Date.now()) || [];
+    const first = periods[0];
     const temp = obs?.fahrenheit ?? first?.temperature;
     const summary = obs?.description || first?.summary || "";
-    const loaded = Date.now() < outlookExpires;
     const known = loaded && (obs || first);
-    chip.innerHTML = `${weatherArt(summary, outlook?.is_day ?? first?.daytime ?? true)}
-      <b>${known && temp != null ? `${esc(temp)}°` : loaded ? "Weather" : "…"}</b>${known && summary ? `<span class="chip-desc">${esc(summary)}</span>` : ""}`;
-    chip.setAttribute("aria-label", known
-      ? `Newport weather: ${temp == null ? "" : `${temp}°F, `}${summary}. Open forecast and sunshine`
-      : "Newport weather. Open forecast and sunshine");
+    const now = `<button class="cond-tile cond-now" type="button" data-action="weather" aria-label="${esc(known
+      ? `Newport weather now: ${temp == null ? "" : `${temp}°F, `}${summary}. Open the full forecast`
+      : "Newport weather. Open the full forecast")}">${weatherArt(summary, outlook?.is_day ?? first?.daytime ?? true)}
+      <span><b>${known && temp != null ? `${esc(temp)}°` : loaded ? "Weather" : "…"}</b><small>${esc(known ? summary : loaded ? "Unavailable" : "Loading")}</small></span></button>`;
+    const forecast = periods.slice(obs ? 0 : 1, 6).map((p) => `<div class="cond-tile"><small>${esc(shortPeriod(p.name))}</small>
+      ${weatherArt(p.summary, p.daytime)}<b>${esc(p.temperature)}°</b><small class="wx-rain-chance">${p.precip ? `${esc(p.precip)}%` : "&nbsp;"}</small>
+      <span class="sr-only">${esc(p.summary)}</span></div>`).join("");
+    const light = outlook?.daylight || (state.sheet && state.sheet.date === state.sheet.today ? state.sheet.daylight : null);
+    bar.innerHTML = `${now}${forecast}${light ? `<span class="cond-gap" aria-hidden="true"></span>${sunTiles(light)}` : ""}`;
   }
 
   function refreshOutlook() {
     return loadOutlook().then(() => {
-      renderWeatherChip();
+      renderConditionsBar();
       const target = $("#golf-weather");
       if (target?.isConnected) target.innerHTML = renderOutlook(outlook);
     });
@@ -671,13 +687,6 @@
       : up ? `${span((set - now) / 60000)} of daylight left`
       : now < rise ? `Sunrise in ${span((rise - now) / 60000)}` : "The sun has set";
     return { rise, set, now, today, up, text };
-  }
-
-  function sunLine(sheet) {
-    if (!sheet.daylight) return "";
-    const { text } = sunStatus(sheet);
-    return `<p class="sun-line">${weatherArt("", true)}<span>Sunrise <b>${esc(pacificClock(sheet.daylight.rise))}</b></span>
-      <span>Sunset <b>${esc(pacificClock(sheet.daylight.set))}</b></span><span>${esc(text)}</span></p>`;
   }
 
   function sunWidget(sheet) {
@@ -711,10 +720,8 @@
     const openTimes = sheet.slots.filter((slot) => slot.bookable).length;
     const openSpots = sheet.slots.reduce((sum, slot) => sum + (slot.booking && !slot.past ? slot.booking.open_spots : 0), 0);
     main.innerHTML = `
-      <section class="tee-hero">
       <div class="tee-top">
-        <div><p class="eyebrow">${esc(fmtDay(sheet.date, "long"))}</p><h1>Tee sheet</h1>
-          <p class="hero-sub">Newport, Oregon${state.user ? ` · ${plural(openTimes, "open tee time")}` : ""}</p></div>
+        <div><p class="eyebrow">${esc(fmtDay(sheet.date, "long"))}${state.user ? ` · ${plural(openTimes, "open tee time")}` : ""}</p><h1>Tee sheet</h1></div>
         <div class="actions">
           ${isStaff() ? `<button type="button" class="btn btn-primary" id="tee-sell-button" data-action="tee-sell"
             aria-controls="tee-shop" aria-expanded="${sellExpanded}">Sell</button>` : ""}
@@ -724,8 +731,6 @@
       </div>
       ${courseBanner(sheet)}
       ${isStaff() ? button(sheet.course_note ? "Edit course note" : "Add course note", "course-note", {}, "quiet") : ""}
-      ${sunLine(sheet)}
-      </section>
       ${isStaff() ? `<section class="card tee-shop" id="tee-shop" aria-label="Sell and pay" ${sellExpanded ? "" : "hidden"}>${sellTiles()}</section>` : ""}
       <div class="${modern ? "workspace" : ""}">
       ${modern ? `<aside class="card workspace-calendar">${calendarBody(state.calendarMonth || sheet.date.slice(0, 7))}</aside>` :
@@ -2107,7 +2112,7 @@
     let swallowClick = false;
 
     const scrollerFor = (target) => {
-      const strip = target.closest(".days, .stats");
+      const strip = target.closest(".days, .stats, .conditions-bar");
       if (strip) return { el: strip, axis: "x" };
       const body = target.closest(".sheet-body");
       if (body) return { el: body, axis: "y" };
@@ -2187,7 +2192,7 @@
     try { state.layout = localStorage.getItem("golf-layout") === "modern" ? "modern" : "classic"; }
     catch { /* Storage is optional on shared devices. */ }
     renderThemeButton();
-    renderWeatherChip();
+    renderConditionsBar();
     refreshOutlook();
     try {
       const info = await api("/app");
@@ -2209,6 +2214,7 @@
   // Keep the counter and tee sheet current on shared screens without interrupting anyone mid-task.
   setInterval(() => {
     if (document.visibilityState !== "visible" || dialog.open || !state.course) return;
+    refreshOutlook().catch(() => {});
     if (state.view === "tee" || state.view === "counter") reload().catch(() => {});
   }, 60_000);
   document.addEventListener("visibilitychange", () => {
