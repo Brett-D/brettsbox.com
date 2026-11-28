@@ -602,10 +602,8 @@
       ${NWS_LINK}`;
   }
 
-  function refreshOutlook() {
-    const target = $("#golf-weather", main);
-    if (!target) return;
-    if (Date.now() < outlookExpires) { target.innerHTML = renderOutlook(outlook); return; }
+  function loadOutlook() {
+    if (Date.now() < outlookExpires) return Promise.resolve(outlook);
     if (!outlookRequest) {
       outlookRequest = fetch("/api/golf/weather", { credentials: "omit" }).then((response) => {
         if (!response.ok) throw new Error(`Weather request failed (${response.status})`);
@@ -619,21 +617,69 @@
         outlookExpires = Date.now() + 60000;
       }).finally(() => { outlookRequest = null; });
     }
-    outlookRequest.then(() => { if (target.isConnected) target.innerHTML = renderOutlook(outlook); });
+    return outlookRequest.then(() => outlook);
+  }
+
+  // Compact header chip: icon and temperature on phones, plus the summary on wider screens.
+  function renderWeatherChip() {
+    const chip = $("#weather-chip");
+    const obs = outlook?.observation;
+    const first = outlook?.forecast?.find((p) => Date.parse(p.end) > Date.now());
+    const temp = obs?.fahrenheit ?? first?.temperature;
+    const summary = obs?.description || first?.summary || "";
+    const loaded = Date.now() < outlookExpires;
+    const known = loaded && (obs || first);
+    chip.innerHTML = `${weatherArt(summary, outlook?.is_day ?? first?.daytime ?? true)}
+      <b>${known && temp != null ? `${esc(temp)}°` : loaded ? "Weather" : "…"}</b>${known && summary ? `<span class="chip-desc">${esc(summary)}</span>` : ""}`;
+    chip.setAttribute("aria-label", known
+      ? `Newport weather: ${temp == null ? "" : `${temp}°F, `}${summary}. Open forecast and sunshine`
+      : "Newport weather. Open forecast and sunshine");
+  }
+
+  function refreshOutlook() {
+    return loadOutlook().then(() => {
+      renderWeatherChip();
+      const target = $("#golf-weather");
+      if (target?.isConnected) target.innerHTML = renderOutlook(outlook);
+    });
+  }
+
+  function openWeather() {
+    const sheet = state.view === "tee" ? state.sheet : null;
+    openSheet({
+      title: "Newport conditions",
+      body: `<article class="widget" id="golf-weather" aria-live="polite">${Date.now() < outlookExpires ? renderOutlook(outlook)
+          : `${WEATHER_TITLE}<div class="wx-skeleton" aria-label="Loading weather"></div>`}</article>
+        ${sheet?.daylight ? `<article class="widget sun-widget">${sunWidget(sheet)}</article>` : ""}`,
+    });
+    refreshOutlook();
+  }
+
+  function sunStatus(sheet) {
+    const light = sheet.daylight;
+    const rise = Date.parse(light.rise), set = Date.parse(light.set), now = Date.now();
+    const today = sheet.date === sheet.today;
+    const up = today && now > rise && now < set;
+    const text = !today ? `Estimated for ${fmtDate(sheet.date)}`
+      : up ? `${span((set - now) / 60000)} of daylight left`
+      : now < rise ? `Sunrise in ${span((rise - now) / 60000)}` : "The sun has set";
+    return { rise, set, now, today, up, text };
+  }
+
+  function sunLine(sheet) {
+    if (!sheet.daylight) return "";
+    const { text } = sunStatus(sheet);
+    return `<p class="sun-line">${weatherArt("", true)}<span>Sunrise <b>${esc(pacificClock(sheet.daylight.rise))}</b></span>
+      <span>Sunset <b>${esc(pacificClock(sheet.daylight.set))}</b></span><span>${esc(text)}</span></p>`;
   }
 
   function sunWidget(sheet) {
     const light = sheet.daylight;
     if (!light) return "";
-    const rise = Date.parse(light.rise), set = Date.parse(light.set), now = Date.now();
-    const today = sheet.date === sheet.today;
-    const up = today && now > rise && now < set;
+    const { rise, set, now, today, up, text: status } = sunStatus(sheet);
     const f = today ? clamp((now - rise) / (set - rise), 0, 1) : 0.5;
     const theta = Math.PI * (1 - f);
     const x = (100 + 80 * Math.cos(theta)).toFixed(1), y = (95 - 80 * Math.sin(theta)).toFixed(1);
-    const status = !today ? `Estimated for ${fmtDate(sheet.date)}`
-      : up ? `${span((set - now) / 60000)} of daylight left`
-      : now < rise ? `Sunrise in ${span((rise - now) / 60000)}` : "The sun has set";
     return `<h2 class="widget-title">Sunshine</h2>
       <svg class="sun-arc" viewBox="0 0 200 110" role="img" aria-label="${esc(status)}">
         <path class="sun-track" d="M20 95A80 80 0 0 1 180 95"/>
@@ -671,11 +717,7 @@
       </div>
       ${courseBanner(sheet)}
       ${isStaff() ? button(sheet.course_note ? "Edit course note" : "Add course note", "course-note", {}, "quiet") : ""}
-      <div class="conditions">
-        <article class="widget" id="golf-weather" aria-live="polite">${Date.now() < outlookExpires ? renderOutlook(outlook)
-          : `${WEATHER_TITLE}<div class="wx-skeleton" aria-label="Loading weather"></div>`}</article>
-        <article class="widget sun-widget">${sunWidget(sheet)}</article>
-      </div>
+      ${sunLine(sheet)}
       </section>
       ${isStaff() ? `<section class="card tee-shop" id="tee-shop" aria-label="Sell and pay" ${sellExpanded ? "" : "hidden"}>${sellTiles()}</section>` : ""}
       <div class="layout-switch" role="group" aria-label="Tee sheet layout">${["classic", "modern"].map((layout) =>
@@ -1820,6 +1862,7 @@
     "move-booking": (d) => openMove(d.booking),
     "booking-phone": (d) => editBookingPhone(d.booking),
     sell: () => openSell(),
+    "weather": () => openWeather(),
     "tee-sell": (_, el) => {
       const panel = $("#tee-shop", main);
       panel.hidden = !panel.hidden;
@@ -2140,6 +2183,8 @@
     try { state.layout = localStorage.getItem("golf-layout") === "modern" ? "modern" : "classic"; }
     catch { /* Storage is optional on shared devices. */ }
     renderThemeButton();
+    renderWeatherChip();
+    refreshOutlook();
     try {
       const info = await api("/app");
       state.course = info.course;
