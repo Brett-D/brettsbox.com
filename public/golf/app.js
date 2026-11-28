@@ -535,6 +535,7 @@
 
   function renderTee() {
     const sheet = state.sheet;
+    const sellExpanded = $("#tee-sell-button", main)?.getAttribute("aria-expanded") === "true";
     const modern = state.layout === "modern";
     main.dataset.layout = state.layout;
     const openTimes = sheet.slots.filter((slot) => slot.bookable).length;
@@ -543,11 +544,13 @@
       <div class="tee-top">
         <div><p class="eyebrow">${esc(fmtDay(sheet.date, "long"))}</p><h1>Tee sheet</h1></div>
         <div class="actions">
-          ${isStaff() ? button("Sell", "sell", {}, "primary") : ""}
+          ${isStaff() ? `<button type="button" class="btn btn-primary" id="tee-sell-button" data-action="tee-sell"
+            aria-controls="tee-shop" aria-expanded="${sellExpanded}">Sell</button>` : ""}
           ${modern ? "" : button(`${icon("calendar")} Month`, "pick-date", { label: "Choose a date from the month calendar" }, "tonal")}
           ${button(icon("refresh"), "refresh", { label: "Refresh" }, "icon")}
         </div>
       </div>
+      ${isStaff() ? `<section class="card tee-shop" id="tee-shop" aria-label="Sell and pay" ${sellExpanded ? "" : "hidden"}>${sellTiles()}</section>` : ""}
       <div class="layout-switch" role="group" aria-label="Tee sheet layout">${["classic", "modern"].map((layout) =>
         `<button class="btn" type="button" data-action="layout" data-layout="${layout}" aria-pressed="${layout === state.layout}">${layout === "classic" ? "Classic" : "Modern"}</button>`).join("")}</div>
       <div class="${modern ? "workspace" : ""}">
@@ -1166,14 +1169,17 @@
   }
 
   // ---------------------------------------------------------------- pro shop (staff)
-  async function openSell() {
-    state.products = (await api("/products")).products;
-    openSheet({ title: "Sell & pay", body: `<div class="sell-tiles">${[
+  function sellTiles() {
+    return `<div class="sell-tiles">${[
       ["merchandise", "Merchandise", "counter"], ["punch_card", "Punch cards", "tee"],
       ["membership", "Memberships", "players"], ["range_bucket", "Range balls", "clubs"],
     ].map(([kind, label, glyph]) => button(`${icon(glyph)}<b>${label}</b>`, "sell-kind", { kind }, "shop-tile")).join("")}
       ${button(`${icon("check")}<b>Pay</b><small>Record a payment already received</small>`, "pay-list", {}, "shop-tile pay-tile")}
-      </div>` });
+      </div>`;
+  }
+
+  function openSell() {
+    openSheet({ title: "Sell & pay", body: sellTiles() });
   }
 
   async function openPay(before = "") {
@@ -1204,7 +1210,8 @@
       } });
   }
 
-  function openSaleKind(kind) {
+  async function openSaleKind(kind) {
+    state.products = (await api("/products")).products;
     if (kind === "range_bucket") return openRange();
     const items = state.products.filter((p) => p.kind === kind && p.active);
     if (!items.length) throw new Error(`No active ${KIND_LABEL[kind].toLowerCase()} products. Add one in Setup.`);
@@ -1617,6 +1624,11 @@
     "move-booking": (d) => openMove(d.booking),
     "booking-phone": (d) => editBookingPhone(d.booking),
     sell: () => openSell(),
+    "tee-sell": (_, el) => {
+      const panel = $("#tee-shop", main);
+      panel.hidden = !panel.hidden;
+      el.setAttribute("aria-expanded", String(!panel.hidden));
+    },
     "pay-list": (d) => openPay(d.before),
     "pay-sale": (d) => confirmPayment(d.id),
     "sell-kind": (d) => openSaleKind(d.kind),
