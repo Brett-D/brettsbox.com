@@ -517,6 +517,28 @@ class PassTests(GolfDatabaseTest):
 
 
 class ShopSalesTests(GolfDatabaseTest):
+    def test_staff_settles_priced_sale_once_without_losing_sales_history(self):
+        bucket = next(p for p in self.staff.ok("GET", "/products")["products"] if p["kind"] == "range_bucket")
+        player = self.signup("Counter Buyer")
+        body = {"player_id": player.me["player_id"], "product_id": bucket["id"], "quantity": 2}
+        self.staff.ok("POST", "/range-buckets", body)
+        self.assertEqual(self.staff.ok("GET", "/unpaid-sales")["sales"], [])  # no price snapshot
+        self.staff.ok("PUT", f"/products/{bucket['id']}", {"price_cents": 400})
+        self.staff.ok("POST", "/range-buckets", body)
+        sale, = self.staff.ok("GET", "/unpaid-sales")["sales"]
+        self.assertEqual(sale["total_cents"], 800)
+        path = f"/shop-sales/{sale['id']}/settle"
+        self.assertEqual(player.get("/unpaid-sales")[0], 403)
+        self.assertEqual(player.post(path, {"method": "cash"})[0], 403)
+        self.assertEqual(self.staff.post(path, {"method": "unknown"})[0], 400)
+        results = run_together([lambda: self.staff.post(path, {"method": "terminal"}) for _ in range(2)])
+        self.assertEqual(sorted(status for status, _ in results), [200, 409])
+        self.assertEqual(self.staff.ok("GET", "/unpaid-sales")["sales"], [])
+        self.assertEqual(self.sql("SELECT payment_method, paid_by_user_id FROM golf_ledger WHERE id = %s", (sale["id"],)),
+                         [{"payment_method": "terminal", "paid_by_user_id": self.staff.me["id"]}])
+        self.assertEqual(self.staff.ok("GET", "/sales-report")["summary"]["value_cents"], 800)
+        self.assertEqual(player.ok("GET", "/me")["history"][0]["billing_status"], "paid")
+
     def test_staff_merchandise_sale_snapshot_and_retry(self):
         import uuid
         item = self.staff.ok("POST", "/products", {"kind": "merchandise", "name": "Cap", "price_cents": 1500})["product_id"]
@@ -562,7 +584,7 @@ class SecurityTests(GolfDatabaseTest):
         self.assertEqual(migrate.migrate(self.dsn, quiet=True), [])
         self.assertEqual(
             self.sql("SELECT filename FROM golf_schema_migrations ORDER BY filename"),
-            [{"filename": "001_initial.sql"}, {"filename": "002_shop_sales.sql"}],
+            [{"filename": "001_initial.sql"}, {"filename": "002_shop_sales.sql"}, {"filename": "003_shop_settlements.sql"}],
         )
         self.assertEqual(migrate.migrate(self.dsn, quiet=True), [])
 
@@ -601,7 +623,7 @@ class SqlAsciiDatabaseTests(unittest.TestCase):
 
     def test_migrations_run_once_and_the_api_reads_text(self):
         import migrate
-        self.assertEqual(migrate.migrate(self.dsn, quiet=True), ["001_initial.sql", "002_shop_sales.sql"])
+        self.assertEqual(migrate.migrate(self.dsn, quiet=True), ["001_initial.sql", "002_shop_sales.sql", "003_shop_settlements.sql"])
         self.assertEqual(migrate.migrate(self.dsn, quiet=True), [])
 
         info = Client().ok("GET", "/app")
@@ -614,9 +636,9 @@ class SqlAsciiDatabaseTests(unittest.TestCase):
     def test_an_unrecorded_initial_schema_is_recorded_not_replayed(self):
         import migrate
         self.sql((migrate.MIGRATIONS / "001_initial.sql").read_text())
-        self.assertEqual(migrate.migrate(self.dsn, quiet=True), ["002_shop_sales.sql"])
+        self.assertEqual(migrate.migrate(self.dsn, quiet=True), ["002_shop_sales.sql", "003_shop_settlements.sql"])
         self.assertEqual(self.sql("SELECT filename FROM golf_schema_migrations ORDER BY filename"),
-                         [("001_initial.sql",), ("002_shop_sales.sql",)])
+                         [("001_initial.sql",), ("002_shop_sales.sql",), ("003_shop_settlements.sql",)])
 
     def test_a_partial_schema_stops_with_a_clear_error(self):
         import migrate

@@ -509,6 +509,14 @@ html.is-dragging, html.is-dragging * { cursor: grabbing !important; -webkit-user
   .workspace .slot-actions { max-width: 165px; }
 }
 .shop-chart { display: grid; gap: 12px; }
+.sell-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.sell-tiles .shop-tile {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between;
+  min-height: 108px; padding: 16px; border-radius: var(--r-md); border-color: var(--outline-soft);
+  color: var(--on-surface); background: var(--surface-1); text-align: left;
+}
+.shop-tile svg { width: 26px; height: 26px; color: var(--primary-ink); }
+.sell-tiles .pay-tile { grid-column: 1 / -1; color: var(--on-primary-container); background: var(--primary-container); }
 .shop-chart progress { display: block; width: 100%; height: 12px; accent-color: var(--primary-ink); }
 .shop-period { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 12px; }
 
