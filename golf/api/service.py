@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+import uuid
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -138,24 +139,28 @@ def check_can_change(user: dict, tee_time: datetime) -> None:
 def add_ledger(cur, *, player_id: int | None, kind: str, description: str, user: dict | None = None,
                product_kind: str | None = None, product_id: int | None = None, quantity: int = 1,
                billing: str = "none", booking_id: int | None = None, rental_id: int | None = None,
-               entitlement_id: int | None = None, booking_player_id: int | None = None) -> None:
+               entitlement_id: int | None = None, booking_player_id: int | None = None,
+               sale_key: uuid.UUID | None = None) -> int:
     price = None
+    product_name = None
     if product_kind or product_id:
         column = "kind" if product_kind else "id"
-        cur.execute(f"SELECT id, price_cents FROM golf_products WHERE {column} = %s", (product_kind or product_id,))
+        cur.execute(f"SELECT id, name, price_cents FROM golf_products WHERE {column} = %s", (product_kind or product_id,))
         product = cur.fetchone()
         if product:
             product_id, price = product["id"], product["price_cents"]
+            product_name = product["name"]
     cur.execute(
         """
         INSERT INTO golf_ledger (player_id, kind, description, product_id, quantity, unit_price_cents,
                                  billing_status, booking_id, booking_player_id, rental_id, entitlement_id,
-                                 recorded_by_user_id)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                 recorded_by_user_id, product_name, sale_key)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
         """,
         (player_id, kind, description, product_id, quantity, price, billing, booking_id, booking_player_id,
-         rental_id, entitlement_id, user["id"] if user else None),
+         rental_id, entitlement_id, user["id"] if user else None, product_name, sale_key),
     )
+    return cur.fetchone()["id"]
 
 
 def void_charges(cur, note: str, *, rental_ids: list[int] | None = None, check_in_for: int | None = None) -> None:
@@ -1301,11 +1306,84 @@ def sell_range_buckets(conn, user: dict, payload: dict) -> None:
                    description=f"{quantity} × {product['name']} ({product['balls']} balls){note}")
 
 
+# --------------------------------------------------------------------------- shop sales
+
+def sell_merchandise(conn, user: dict, payload: dict) -> dict:
+    product_id = domain.clean_int(payload.get("product_id"), "Product", 1, 2**31)
+    quantity = domain.clean_int(payload.get("quantity", 1), "Quantity", 1, 100)
+    player_id = payload.get("player_id")
+    if player_id is not None:
+        player_id = domain.clean_int(player_id, "Player", 1, 2**62)
+    try:
+        sale_key = uuid.UUID(str(payload.get("sale_key", "")))
+    except ValueError:
+        raise RuleError("A valid sale key is required; reopen the sale form and try again") from None
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"golf-sale:{sale_key}",))
+        cur.execute("SELECT id, product_id, quantity, player_id, unit_price_cents FROM golf_ledger WHERE sale_key = %s",
+                    (sale_key,))
+        existing = cur.fetchone()
+        if existing:
+            require((existing["product_id"], existing["quantity"], existing["player_id"]) ==
+                    (product_id, quantity, player_id), 409, "This sale key was already used for a different sale")
+            return {"sale_id": existing["id"], "total_cents": existing["quantity"] * existing["unit_price_cents"]}
+        cur.execute("SELECT * FROM golf_products WHERE id = %s AND kind = 'merchandise' FOR SHARE", (product_id,))
+        product = cur.fetchone()
+        require(product is not None, 404, "Merchandise product not found")
+        require(product["active"], 409, f"{product['name']} is not currently offered")
+        require(product["price_cents"] is not None, 409, "Set this merchandise price in Setup before selling it")
+        if player_id is not None:
+            load_players(cur, [player_id])
+        sale_id = add_ledger(cur, player_id=player_id, kind="merchandise", user=user, product_id=product_id,
+                             quantity=quantity, billing="unbilled", sale_key=sale_key,
+                             description=f"{quantity} × {product['name']}")
+        return {"sale_id": sale_id, "total_cents": quantity * product["price_cents"]}
+
+
+def sales_report(conn, start_text: str, end_text: str) -> dict:
+    with conn.cursor() as cur:
+        settings = load_settings(cur)
+        end = domain.parse_date(end_text) if end_text else course_today(settings)
+        start = domain.parse_date(start_text) if start_text else end - timedelta(days=29)
+        require(start <= end and (end - start).days < 366, 400, "Choose a sales period of 1 to 366 days")
+        params = {
+            "start": datetime.combine(start, time.min, settings["zone"]),
+            "end": datetime.combine(end + timedelta(days=1), time.min, settings["zone"]),
+            "zone": text_value(settings["time_zone"]),
+        }
+        where = """
+            FROM golf_ledger l LEFT JOIN golf_products p ON p.id = l.product_id
+            WHERE l.occurred_at >= %(start)s AND l.occurred_at < %(end)s
+              AND l.kind IN ('merchandise', 'pass_issue', 'range_bucket')
+              AND l.billing_status = 'unbilled'
+        """
+        totals = """
+            count(*) AS transactions, coalesce(sum(l.quantity), 0) AS quantity,
+            coalesce(sum(l.quantity::bigint * l.unit_price_cents), 0)::bigint AS value_cents,
+            coalesce(sum(l.quantity) FILTER (WHERE l.unit_price_cents IS NULL), 0) AS unpriced_quantity
+        """
+        cur.execute(f"SELECT {totals} {where}", params)
+        summary = cur.fetchone()
+        cur.execute(f"""
+            SELECT l.product_id, coalesce(l.product_name, p.name, 'Unknown product') AS name,
+                   p.kind, {totals} {where}
+            GROUP BY l.product_id, coalesce(l.product_name, p.name, 'Unknown product'), p.kind
+            ORDER BY value_cents DESC, quantity DESC, name
+        """, params)
+        products = cur.fetchall()
+        cur.execute(f"""
+            SELECT (l.occurred_at AT TIME ZONE %(zone)s)::date AS date, {totals} {where}
+            GROUP BY (l.occurred_at AT TIME ZONE %(zone)s)::date ORDER BY date
+        """, params)
+        daily = cur.fetchall()
+    return {"start": start, "end": end, "summary": summary, "products": products, "daily": daily}
+
+
 # --------------------------------------------------------------------------- catalog and settings
 
 PRODUCT_COLUMNS = ("id", "code", "kind", "name", "active", "price_cents", "punches", "valid_days", "covers",
                    "includes_range", "daily_round_limit", "bucket_size", "balls", "sort_order")
-SELLABLE_KINDS = ("punch_card", "membership", "range_bucket")
+SELLABLE_KINDS = ("punch_card", "membership", "range_bucket", "merchandise")
 
 
 def list_products(conn) -> list[dict]:
@@ -1355,7 +1433,7 @@ def clean_product_fields(payload: dict, kind: str) -> dict:
 
 def create_product(conn, user: dict, payload: dict) -> int:
     kind = payload.get("kind")
-    require(kind in SELLABLE_KINDS, 400, "New products can be punch cards, memberships or range buckets")
+    require(kind in SELLABLE_KINDS, 400, "New products can be punch cards, memberships, range buckets or merchandise")
     fields = clean_product_fields(payload, kind)
     require("name" in fields, 400, "Name is required")
     code = payload.get("code") or "-".join("".join(ch if ch.isascii() and ch.isalnum() else " "

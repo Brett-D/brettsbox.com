@@ -516,6 +516,35 @@ class PassTests(GolfDatabaseTest):
         self.assertEqual(self.staff.post("/products", {"kind": "green_fee", "name": "Another fee"})[0], 400)
 
 
+class ShopSalesTests(GolfDatabaseTest):
+    def test_staff_merchandise_sale_snapshot_and_retry(self):
+        import uuid
+        item = self.staff.ok("POST", "/products", {"kind": "merchandise", "name": "Cap", "price_cents": 1500})["product_id"]
+        body = {"product_id": item, "quantity": 2, "sale_key": str(uuid.uuid4())}
+        player = self.signup("Shop Player")
+        self.assertEqual(player.post("/merchandise-sales", body)[0], 403)
+        self.assertEqual(player.get("/sales-report")[0], 403)
+        first = self.staff.ok("POST", "/merchandise-sales", body)
+        self.staff.ok("PUT", f"/products/{item}", {"name": "Logo cap", "price_cents": 2000, "active": False})
+        self.assertEqual(self.staff.ok("POST", "/merchandise-sales", body), first)
+        self.assertEqual(self.staff.post("/merchandise-sales", dict(body, quantity=1))[0], 409)
+        self.assertEqual(self.staff.post("/merchandise-sales", dict(body, sale_key=str(uuid.uuid4())))[0], 409)
+        report = self.staff.ok("GET", "/sales-report")
+        self.assertEqual((report["products"][0]["name"], report["summary"]["value_cents"]), ("Cap", 3000))
+        self.assertEqual(report["daily"][0]["quantity"], 2)
+
+    def test_reports_include_pass_sales_but_not_covered_range_buckets(self):
+        products = {p["code"]: p["id"] for p in self.staff.ok("GET", "/products")["products"]}
+        buyer = self.signup("Range Player")
+        path = f"/players/{buyer.me['player_id']}/passes"
+        pass_id = self.staff.ok("POST", path, {"product_id": products["range-punch-10"]})["pass_id"]
+        self.staff.ok("POST", "/range-buckets", {"product_id": products["bucket-small"], "player_id": buyer.me["player_id"], "pass_id": pass_id})
+        self.staff.ok("POST", "/range-buckets", {"product_id": products["bucket-small"], "quantity": 2})
+        report = self.staff.ok("GET", "/sales-report", query=f"start={self.today}&end={self.today}")
+        self.assertEqual(report["summary"], {"quantity": 3, "transactions": 2, "value_cents": 0, "unpriced_quantity": 3})
+        self.assertEqual(self.staff.ok("GET", "/sales-report", query=f"start={self.tomorrow}&end={self.tomorrow}")["products"], [])
+
+
 class SecurityTests(GolfDatabaseTest):
     def test_writes_need_the_app_header_and_an_allowed_origin(self):
         self.assertEqual(Client(golf_header=False).post("/auth/login", {})[0], 403)
@@ -529,11 +558,11 @@ class SecurityTests(GolfDatabaseTest):
 
     def test_legacy_initial_schema_is_reconciled_before_migrations_rerun(self):
         import migrate
-        self.sql("DROP TABLE golf_schema_migrations")
+        self.sql("DELETE FROM golf_schema_migrations WHERE filename = '001_initial.sql'")
         self.assertEqual(migrate.migrate(self.dsn, quiet=True), [])
         self.assertEqual(
-            self.sql("SELECT filename FROM golf_schema_migrations"),
-            [{"filename": "001_initial.sql"}],
+            self.sql("SELECT filename FROM golf_schema_migrations ORDER BY filename"),
+            [{"filename": "001_initial.sql"}, {"filename": "002_shop_sales.sql"}],
         )
         self.assertEqual(migrate.migrate(self.dsn, quiet=True), [])
 
@@ -564,7 +593,7 @@ class SqlAsciiDatabaseTests(unittest.TestCase):
         with golf_support._admin() as conn:
             conn.execute(f'DROP DATABASE IF EXISTS "{self.name}" WITH (FORCE)')
 
-    def sql(self, query, params=()):
+    def sql(self, query, params=None):
         import psycopg
         with psycopg.connect(self.dsn, autocommit=True, client_encoding="UTF8") as conn:
             cur = conn.execute(query, params)
@@ -572,7 +601,7 @@ class SqlAsciiDatabaseTests(unittest.TestCase):
 
     def test_migrations_run_once_and_the_api_reads_text(self):
         import migrate
-        self.assertEqual(migrate.migrate(self.dsn, quiet=True), ["001_initial.sql"])
+        self.assertEqual(migrate.migrate(self.dsn, quiet=True), ["001_initial.sql", "002_shop_sales.sql"])
         self.assertEqual(migrate.migrate(self.dsn, quiet=True), [])
 
         info = Client().ok("GET", "/app")
@@ -584,10 +613,10 @@ class SqlAsciiDatabaseTests(unittest.TestCase):
 
     def test_an_unrecorded_initial_schema_is_recorded_not_replayed(self):
         import migrate
-        migrate.migrate(self.dsn, quiet=True)
-        self.sql("DELETE FROM golf_schema_migrations")
-        self.assertEqual(migrate.migrate(self.dsn, quiet=True), [])
-        self.assertEqual(self.sql("SELECT filename FROM golf_schema_migrations"), [("001_initial.sql",)])
+        self.sql((migrate.MIGRATIONS / "001_initial.sql").read_text())
+        self.assertEqual(migrate.migrate(self.dsn, quiet=True), ["002_shop_sales.sql"])
+        self.assertEqual(self.sql("SELECT filename FROM golf_schema_migrations ORDER BY filename"),
+                         [("001_initial.sql",), ("002_shop_sales.sql",)])
 
     def test_a_partial_schema_stops_with_a_clear_error(self):
         import migrate

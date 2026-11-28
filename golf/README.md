@@ -88,6 +88,17 @@ erDiagram
 
 ## Roles
 
+The tee sheet opens in Classic. Select **Modern** for an inline month calendar beside the schedule
+on wide screens, or above it on phones. The layout choice stays on this device. Both layouts have
+time shortcuts on the left; tapping one moves to a slot without opening a booking.
+
+Course staff can use **Sell** on the tee sheet, Counter, or Sales screen. Add priced merchandise in
+Setup; punch cards, memberships and range buckets use the existing catalog and pass rules.
+The Sales charts show recorded shop value and units over the selected course-local dates, not cash
+collected. Pass-covered range visits don't count as new sales. Unpriced entries count as units only.
+Square is not connected. A future payment integration should link provider payments to ledger IDs,
+verify webhooks, reconcile refunds, and report collected amounts separately from recorded value.
+
 - **Players** see the tee sheet (other golfers appear as "Brett D."), book and join groups, pick rental clubs and
   pull carts, manage riding carts for their group, and see their passes, tee times and history under *My golf*.
 - **Course staff** also get *Counter* (unit status, mark returned, out of service, walk-in rentals, range balls),

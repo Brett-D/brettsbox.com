@@ -284,6 +284,16 @@ def post_range_buckets(req, conn, user):
     return 201, {"ok": True}
 
 
+@route("POST", "/merchandise-sales", "staff")
+def post_merchandise_sale(req, conn, user):
+    return 201, service.sell_merchandise(conn, user, req.body())
+
+
+@route("GET", "/sales-report", "staff")
+def get_sales_report(req, conn, user):
+    return service.sales_report(conn, req.query.get("start", ""), req.query.get("end", ""))
+
+
 # --------------------------------------------------------------------------- catalog and settings
 
 @route("GET", "/products", "staff")
