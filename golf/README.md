@@ -93,9 +93,11 @@ to publish a banner such as “Walking only today.” Everyone sees it for that 
 booking, joining and moving a group. Save an empty note to remove it. Notes are advisories and
 do not cancel cart reservations or block new ones.
 
-**Newport, Oregon · Weather & daylight** shows Newport airport observations and the local National
-Weather Service forecast. Estimated sunrise, sunset and daylight length are for the selected tee
-sheet date, in Pacific time. Booking does not wait for weather requests.
+The tee sheet opens with a **Weather** card (Newport airport conditions, illustrated National Weather
+Service forecast, rain chance and wind) and a **Sunshine** card: an arc showing today’s sun position,
+daylight left, and estimated sunrise, sunset and daylight length for the selected date in Pacific
+time. The illustrations are inline SVG, so the strict CSP still allows only same-site images.
+Booking does not wait for weather requests; an outage shows a short notice instead.
 
 The tee sheet opens in Classic. Select **Modern** for an inline month calendar beside the schedule
 on wide screens, or above it on phones. The layout choice stays on this device. Both layouts have
