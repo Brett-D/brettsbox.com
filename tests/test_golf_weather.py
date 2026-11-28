@@ -31,5 +31,6 @@ class NewportOutlookTests(unittest.TestCase):
             self.assertIsNone(result["observation"]["wind_mph"])
             self.assertIsNone(result["forecast"])
             self.assertIsInstance(result["is_day"], bool)
+            self.assertLess(result["daylight"]["rise"], result["daylight"]["set"])
             self.assertEqual(weather.outlook()["observation"], result["observation"])
             self.assertEqual(fetch.call_count, 2)

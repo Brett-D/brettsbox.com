@@ -63,4 +63,4 @@ def outlook():
 
     light = daylight(datetime.now(ZoneInfo("America/Los_Angeles")).date())
     return {"observation": _nws(OBSERVATION, observation), "forecast": _nws(FORECAST, forecast),
-            "is_day": light["rise"] <= datetime.now(timezone.utc) < light["set"]}
+            "is_day": light["rise"] <= datetime.now(timezone.utc) < light["set"], "daylight": light}
