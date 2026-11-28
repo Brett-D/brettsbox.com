@@ -518,8 +518,14 @@ html.is-dragging, html.is-dragging * { cursor: grabbing !important; -webkit-user
 .shop-tile svg { width: 26px; height: 26px; color: var(--primary-ink); }
 .sell-tiles .pay-tile { grid-column: 1 / -1; color: var(--on-primary-container); background: var(--primary-container); }
 .tee-shop { margin-bottom: 16px; }
+.shop-samples { margin-top: 12px; }
+.shop-samples summary { padding: 14px 4px; min-height: var(--tap); cursor: pointer; font-weight: 650; color: var(--primary-ink); }
+.sample-shelf { margin-top: 12px; }
+.sample-shelf .shop-tile { gap: 6px; }
+.sample-shelf small { color: var(--on-variant); }
 @media (min-width: 760px) {
-  .tee-shop .sell-tiles { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .tee-shop > .sell-tiles { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .tee-shop .sample-shelf { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .tee-shop .pay-tile { grid-column: auto; }
 }
 .shop-chart progress { display: block; width: 100%; height: 12px; accent-color: var(--primary-ink); }
