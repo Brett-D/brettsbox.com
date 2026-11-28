@@ -21,6 +21,8 @@
     me: null,
     playerQuery: "", players: [], player: null,
     products: null, settings: null,
+    layout: "classic", calendarMonth: null,
+    sales: null, salesDays: 30, salesMetric: "value_cents",
   };
 
   const ICONS = {
@@ -29,6 +31,7 @@
     counter: '<path d="M3 6h2l2.5 10h11L21 8H7"/><circle cx="9.5" cy="19.5" r="1.5"/><circle cx="17.5" cy="19.5" r="1.5"/>',
     players: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c1-3.5 3.5-5 6.5-5s5.5 1.5 6.5 5"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5c2.5 0 4.5 1.5 5.5 4.5"/>',
     setup: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
+    sales: '<path d="M4 20V10h4v10M10 20V4h4v16M16 20v-7h4v7"/>',
     sun: '<circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/>',
     moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
     calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
@@ -282,6 +285,7 @@
     pickerTimer = setTimeout(async () => {
       const id = input.dataset.pickerInput;
       const results = $(`#picker-${id}`, sheetForm);
+      if (!input.isConnected || !results) return;
       const q = input.value.trim();
       if (!q) { results.innerHTML = ""; return; }
       try {
@@ -363,6 +367,7 @@
     mine: { label: "My golf", load: loadMine, render: renderMine, needs: "user" },
     counter: { label: "Counter", load: loadCounter, render: renderCounter, needs: "staff" },
     players: { label: "Players", load: loadPlayers, render: renderPlayers, needs: "staff" },
+    sales: { label: "Sales", load: loadSales, render: renderSales, needs: "staff" },
     setup: { label: "Setup", load: loadSetup, render: renderSetup, needs: "staff" },
   };
 
@@ -461,29 +466,103 @@
     }).join("");
   }
 
+  function calendarBody(month) {
+    const first = new Date(`${month}-01T12:00:00Z`);
+    const year = first.getUTCFullYear();
+    const days = new Date(Date.UTC(year, first.getUTCMonth() + 1, 0)).getUTCDate();
+    const weekdays = Array.from({ length: 7 }, (_, i) =>
+      new Intl.DateTimeFormat(undefined, { weekday: "short", timeZone: "UTC" }).format(Date.UTC(2023, 0, 1 + i)));
+    const heading = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC" }).format(first);
+    const cells = Array.from({ length: first.getUTCDay() }, () => '<span aria-hidden="true"></span>');
+    for (let day = 1; day <= days; day++) {
+      const date = `${month}-${String(day).padStart(2, "0")}`;
+      const selected = date === state.sheet.date;
+      const today = date === state.sheet.today;
+      cells.push(`<button class="calendar-day ${today ? "is-today" : ""}" type="button"
+        data-action="calendar-day" data-date="${date}" aria-pressed="${selected}"
+        ${today ? 'aria-current="date"' : ""} aria-label="${esc(fmtDay(date, "long"))}, ${year}${today ? ", today" : ""}">${day}</button>`);
+    }
+    return `<div class="month-calendar" data-month="${month}">
+        <div class="month-head">
+          ${button(icon("back"), "calendar-month", { delta: -1, label: "Previous month" }, "icon")}
+          <h3 aria-live="polite">${esc(heading)}</h3>
+          ${button(svg('<path d="M9 5l7 7-7 7"/>'), "calendar-month", { delta: 1, label: "Next month" }, "icon")}
+        </div>
+        <div class="month-grid" aria-label="${esc(heading)}">
+          ${weekdays.map((day) => `<span class="weekday" aria-hidden="true">${esc(day)}</span>`).join("")}
+          ${cells.join("")}
+        </div>
+        ${button("Go to today", "calendar-day", { date: state.sheet.today }, "tonal wide")}
+        <p class="hint">Choose any day to view its tee sheet. Players can book future times up to ${state.sheet.booking_window_days} days ahead.</p>
+      </div>`;
+  }
+
+  function openCalendar(month = state.sheet.date.slice(0, 7)) {
+    openSheet({ title: "Choose a date", body: calendarBody(month) });
+    $('.calendar-day[aria-pressed="true"]', sheetForm)?.focus({ preventScroll: true });
+  }
+
+  function hourJumps(sheet) {
+    if (!sheet.slots.length) return "";
+    const first = sheet.slots[0].time;
+    const last = sheet.slots[sheet.slots.length - 1].time;
+    const times = [first];
+    for (let hour = Math.ceil((Number(first.slice(0, 2)) + 1) / 2) * 2; hour < 24; hour += 2) {
+      const time = `${String(hour).padStart(2, "0")}:00`;
+      const slot = sheet.slots.find((slot) => slot.time >= time);
+      if (!slot) break;
+      if (!times.includes(slot.time)) times.push(slot.time);
+    }
+    if (!times.includes(last)) times.push(last);
+    return `<nav class="hour-jumps no-drag" aria-label="Jump to tee times">
+      <span class="eyebrow">Jump to</span>
+      ${times.map((time) => {
+        const { time: clock, period } = fmtSlotParts(time);
+        return button(`<span>${esc(clock)}</span>${period ? `<small>${esc(period)}</small>` : ""}`,
+          "jump-time", { time, label: `Jump to ${fmtSlot(time)}` }, "hour-jump");
+      }).join("")}
+    </nav>`;
+  }
+
+  function jumpTime(time) {
+    const target = $(`#slot-${time.replace(":", "")} .slot-time`, main);
+    if (!target) throw new Error("That tee time has changed. Refresh and try again.");
+    target.focus({ preventScroll: true });
+    target.closest(".slot").scrollIntoView({
+      block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+    });
+  }
+
   function renderTee() {
     const sheet = state.sheet;
+    const modern = state.layout === "modern";
+    main.dataset.layout = state.layout;
     const openTimes = sheet.slots.filter((slot) => slot.bookable).length;
     const openSpots = sheet.slots.reduce((sum, slot) => sum + (slot.booking && !slot.past ? slot.booking.open_spots : 0), 0);
     main.innerHTML = `
       <div class="tee-top">
         <div><p class="eyebrow">${esc(fmtDay(sheet.date, "long"))}</p><h1>Tee sheet</h1></div>
         <div class="actions">
-          <input type="date" class="date-native" id="date-input" value="${sheet.date}" tabindex="-1" aria-hidden="true">
-          ${button(icon("calendar"), "pick-date", { label: "Choose a date" }, "icon")}
+          ${isStaff() ? button("Sell", "sell", {}, "primary") : ""}
+          ${modern ? "" : button(`${icon("calendar")} Month`, "pick-date", { label: "Choose a date from the month calendar" }, "tonal")}
           ${button(icon("refresh"), "refresh", { label: "Refresh" }, "icon")}
         </div>
       </div>
-      <nav class="days" aria-label="Choose a day">${dayStrip(sheet)}</nav>
+      <div class="layout-switch" role="group" aria-label="Tee sheet layout">${["classic", "modern"].map((layout) =>
+        `<button class="btn" type="button" data-action="layout" data-layout="${layout}" aria-pressed="${layout === state.layout}">${layout === "classic" ? "Classic" : "Modern"}</button>`).join("")}</div>
+      <div class="${modern ? "workspace" : ""}">
+      ${modern ? `<aside class="card workspace-calendar">${calendarBody(state.calendarMonth || sheet.date.slice(0, 7))}</aside>` :
+        `<nav class="days" aria-label="Choose a day">${dayStrip(sheet)}</nav>`}
+      <div>
       <div class="stats">
         ${state.user ? statCard("clock", openTimes, null, "Open tee times") + statCard("seat", openSpots, null, "Spots in groups") : ""}
         ${availabilityStats()}
       </div>
       ${state.user ? "" : `<div class="callout"><p>Sign in to book tee times, join groups and reserve rental clubs or pull carts.</p>${button("Sign in", "account", {}, "primary")}</div>`}
-      <ol class="slots" aria-label="Tee times">${sheet.slots.map(renderSlot).join("")}</ol>`;
-    $("#date-input").addEventListener("change", (event) => {
-      if (event.target.value) setDate(event.target.value);
-    });
+      <div class="tee-timeline">
+        ${hourJumps(sheet)}
+        <ol class="slots" aria-label="Tee times">${sheet.slots.map(renderSlot).join("")}</ol>
+      </div></div></div>`;
     $(".day[aria-current]", main)?.scrollIntoView({ block: "nearest", inline: "center" });
     if (sheet.date === sheet.today && state.scrolledFor !== sheet.date) {
       state.scrolledFor = sheet.date;
@@ -567,6 +646,7 @@
 
   function setDate(date) {
     state.date = date;
+    state.calendarMonth = date.slice(0, 7);
     history.replaceState(null, "", `#tee/${date}`);
     state.arg = date;
     route();
@@ -909,7 +989,7 @@
     main.innerHTML = `
       <div class="page-head">
         <div><p class="eyebrow">Rentals and range</p><h1>Counter</h1></div>
-        <div class="actions">${button("Rent now", "rent", {}, "primary")}${button("Range balls", "range", {}, "tonal")}${button(icon("refresh"), "refresh", { label: "Refresh" }, "icon")}</div>
+        <div class="actions">${button("Sell", "sell", {}, "primary")}${button("Rent now", "rent", {}, "tonal")}${button("Range balls", "range", {}, "tonal")}${button(icon("refresh"), "refresh", { label: "Refresh" }, "icon")}</div>
       </div>
       <p class="hint gap-bottom">Estimated returns are ${esc(roundLength())} after the rental starts. Tap a cart or club set to mark it returned or take it out of service.</p>
       ${groups.map((g) => `<section class="unit-group card">
@@ -1016,7 +1096,7 @@
         if (form.elements.pay.value) body.pass_id = Number(form.elements.pay.value);
         await api("/range-buckets", { method: "POST", body });
         toast("Range balls recorded");
-        if (state.view === "players" || state.view === "mine") await reload();
+        if (["players", "mine", "sales"].includes(state.view)) await reload();
       },
     });
     sheetState.onPick = {
@@ -1026,6 +1106,70 @@
         $("#pay", sheetForm).innerHTML = passChoices(await rangePasses(id));
       },
     };
+  }
+
+  // ---------------------------------------------------------------- pro shop (staff)
+  async function openSell() {
+    state.products = (await api("/products")).products;
+    openSheet({ title: "Record a sale", body: `<div class="sheet-actions">${[
+      ["merchandise", "Merchandise"], ["punch_card", "Punch card"], ["membership", "Membership"], ["range_bucket", "Bucket of balls"],
+    ].map(([kind, label]) => button(label, "sell-kind", { kind }, "tonal")).join("")}</div>
+      <p class="hint">Records items at their catalog price. No payment is taken here.</p>` });
+  }
+
+  function openSaleKind(kind) {
+    if (kind === "range_bucket") return openRange();
+    const items = state.products.filter((p) => p.kind === kind && p.active);
+    if (!items.length) throw new Error(`No active ${KIND_LABEL[kind].toLowerCase()} products. Add one in Setup.`);
+    if (kind !== "merchandise") {
+      openSheet({ title: `Sell ${KIND_LABEL[kind].toLowerCase()}`, body: pickerField("pass-buyer", "Choose the player receiving this pass"),
+        context: { onPick: { "pass-buyer": ({ id, name }) => openIssuePass({ id, full_name: name }, kind) } } });
+      return;
+    }
+    const priced = items.filter((p) => p.price_cents != null);
+    if (!priced.length) throw new Error("Set a merchandise price in Setup first.");
+    const key = crypto.randomUUID();
+    openSheet({ title: "Sell merchandise", submit: "Record sale", body: `
+      <label class="field"><span class="label">Item</span><select name="product">${priced.map((p) =>
+        `<option value="${p.id}">${esc(p.name)} · ${esc(money(p.price_cents))}</option>`).join("")}</select></label>
+      <div class="field"><span class="label">Quantity</span>${stepper("quantity", 1, 1, 100, "Quantity")}</div>
+      <p class="hint">Walk-in sale. No card is charged.</p>`,
+      onSubmit: async (form) => {
+        const sale = await api("/merchandise-sales", { method: "POST", body: { product_id: Number(form.elements.product.value),
+          quantity: Number(form.elements.quantity.value), sale_key: key } });
+        toast(`Recorded ${money(sale.total_cents)} in merchandise`);
+        if (state.view === "sales") await reload();
+      } });
+  }
+
+  async function loadSales() {
+    const end = state.today;
+    state.sales = await api(`/sales-report?start=${addDays(end, 1 - state.salesDays)}&end=${end}`);
+  }
+
+  function renderSales() {
+    const { summary, products, daily, start, end } = state.sales;
+    const metric = state.salesMetric;
+    const value = (n) => metric === "quantity" ? plural(n, "unit") : money(n);
+    const chart = (rows, label) => {
+      const max = Math.max(1, ...rows.map((r) => r[metric]));
+      return rows.length ? `<div class="shop-chart">${rows.map((r) => {
+        const name = label(r);
+        return `<div><div class="row spread"><strong>${esc(name)}</strong><span>${esc(value(r[metric]))}</span></div>
+          <progress aria-label="${esc(name)}" value="${r[metric]}" max="${max}"></progress></div>`;
+      }).join("")}</div>` : '<p class="hint">No sales recorded in this period.</p>';
+    };
+    main.innerHTML = `<div class="page-head"><div><p class="eyebrow">Pro shop</p><h1>Sales</h1></div>
+      ${button("Sell", "sell", {}, "primary")}</div>
+      <section class="card"><h2>Recorded sales</h2><p>${esc(fmtDate(start))} – ${esc(fmtDate(end))}</p>
+        <div class="shop-period">${[1, 7, 30].map((days) => button(days === 1 ? "Today" : `${days} days`,
+          "sales-period", { days }, days === state.salesDays ? "primary" : "tonal")).join("")}</div>
+        <p><b>${esc(money(summary.value_cents))}</b> recorded value · ${plural(summary.quantity, "unit")} · ${plural(summary.transactions, "entry", "entries")}</p>
+        <p class="hint">Not payments collected. Pass redemptions are excluded.${summary.unpriced_quantity ? ` ${plural(summary.unpriced_quantity, "unit")} without a price excluded from value.` : ""}</p>
+      </section><div class="shop-period">${[["value_cents", "By value"], ["quantity", "By units"]].map(([m, label]) =>
+        button(label, "sales-metric", { metric: m }, metric === m ? "primary" : "tonal")).join("")}</div>
+      <div class="grid-2"><section class="card"><h2>What's selling</h2>${chart([...products].sort((a, b) => b[metric] - a[metric]), (r) => r.name)}</section>
+      <section class="card"><h2>Sales by day</h2>${chart(daily, (r) => fmtDay(r.date))}</section></div>`;
   }
 
   // ---------------------------------------------------------------- players (staff)
@@ -1141,9 +1285,8 @@
     });
   }
 
-  function openIssuePass() {
-    const p = state.player.player;
-    const products = (state.products || []).filter((x) => (x.kind === "punch_card" || x.kind === "membership") && x.active);
+  function openIssuePass(p = state.player.player, kind = null) {
+    const products = (state.products || []).filter((x) => (kind ? x.kind === kind : ["punch_card", "membership"].includes(x.kind)) && x.active);
     if (!products.length) throw new Error("No punch cards or memberships are on offer. Add one in Setup.");
     openSheet({
       title: `Issue a pass to ${p.full_name}`,
@@ -1210,7 +1353,7 @@
     state.products = products.products;
   }
 
-  const KIND_LABEL = { green_fee: "Green fee", punch_card: "Punch card", membership: "Membership", range_bucket: "Range bucket",
+  const KIND_LABEL = { merchandise: "Merchandise", green_fee: "Green fee", punch_card: "Punch card", membership: "Membership", range_bucket: "Range bucket",
     riding_cart_rental: "Riding cart rental", pull_cart_rental: "Pull cart rental", club_rental: "Club rental" };
 
   function productDetail(x) {
@@ -1291,7 +1434,7 @@
     const priceValue = product?.price_cents == null ? "" : (product.price_cents / 100).toFixed(2);
     const kindPicker = product ? `<p class="lede">${esc(KIND_LABEL[kind])}</p>` : `
       <div class="field"><span class="label" id="new-kind">Kind</span><div class="seg" role="radiogroup" aria-labelledby="new-kind">
-        ${["punch_card", "membership", "range_bucket"].map((k, i) => `<label><input type="radio" name="kind" value="${k}" ${i === 0 ? "checked" : ""} data-action="product-kind"><span>${KIND_LABEL[k]}</span></label>`).join("")}
+        ${["punch_card", "membership", "range_bucket", "merchandise"].map((k, i) => `<label><input type="radio" name="kind" value="${k}" ${i === 0 ? "checked" : ""} data-action="product-kind"><span>${KIND_LABEL[k]}</span></label>`).join("")}
       </div></div>`;
     openSheet({
       title: product ? `Edit ${product.name}` : "Add product",
@@ -1338,7 +1481,7 @@
         <label><input type="radio" name="bucket_size" value="large" ${x?.bucket_size === "large" ? "checked" : ""}><span>Large</span></label>
       </div></div>
       ${numberField("balls", "Balls", x?.balls ?? 40, 1, 1000)}`;
-    return '<p class="hint">Used for bookkeeping on check-ins and rentals.</p>';
+    return kind === "merchandise" ? '<p class="hint">Set a price to offer this item at the counter.</p>' : '<p class="hint">Used for bookkeeping on check-ins and rentals.</p>';
   }
 
   // ---------------------------------------------------------------- account
@@ -1384,6 +1527,10 @@
 
   // ---------------------------------------------------------------- actions
   const ACTIONS = {
+    sell: () => openSell(),
+    "sell-kind": (d) => openSaleKind(d.kind),
+    "sales-period": (d) => { state.salesDays = Number(d.days); return route(); },
+    "sales-metric": (d) => { state.salesMetric = d.metric; renderSales(); },
     go: (d) => go(d.view, d.arg || null),
     theme: () => openTheme(),
     "set-theme": (_, el) => applyTheme(el.value),
@@ -1393,14 +1540,26 @@
     "account-mode": (d) => openAccount(d.mode),
     day: (d) => setDate(addDays(state.sheet.date, Number(d.delta))),
     "set-day": (d) => setDate(d.date),
-    "pick-date": () => {
-      const input = $("#date-input");
-      if (typeof input.showPicker === "function") {
-        try { input.showPicker(); return; } catch { /* fall through to focus */ }
-      }
-      input.focus();
-      input.click();
+    "pick-date": () => openCalendar(),
+    layout: (d) => {
+      state.layout = d.layout;
+      try { localStorage.setItem("golf-layout", d.layout); } catch { toast("Layout changed for this session only"); }
+      renderTee();
+      $(`[data-action="layout"][data-layout="${d.layout}"]`, main).focus({ preventScroll: true });
     },
+    "calendar-month": (d, el) => {
+      const month = new Date(`${el.closest(".month-calendar").dataset.month}-01T12:00:00Z`);
+      month.setUTCMonth(month.getUTCMonth() + Number(d.delta));
+      const next = month.toISOString().slice(0, 7);
+      if (dialog.open) openCalendar(next);
+      else {
+        state.calendarMonth = next;
+        $(".workspace-calendar", main).innerHTML = calendarBody(next);
+      }
+      $(`[data-action="calendar-month"][data-delta="${d.delta}"]`, dialog.open ? sheetForm : main).focus({ preventScroll: true });
+    },
+    "calendar-day": (d) => { closeSheet(); setDate(d.date); },
+    "jump-time": (d) => jumpTime(d.time),
     today: () => setDate(state.today),
     book: (d) => openBook(d.time),
     join: (d) => openJoin(d.booking, false),
@@ -1647,6 +1806,8 @@
 
   // ---------------------------------------------------------------- start
   async function boot() {
+    try { state.layout = localStorage.getItem("golf-layout") === "modern" ? "modern" : "classic"; }
+    catch { /* Storage is optional on shared devices. */ }
     renderThemeButton();
     try {
       const info = await api("/app");
