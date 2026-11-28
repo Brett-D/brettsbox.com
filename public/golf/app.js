@@ -588,8 +588,8 @@
   function renderOutlook(data) {
     const obs = data?.observation;
     const periods = data?.forecast?.filter((p) => Date.parse(p.end) > Date.now()) || [];
-    if (!obs && !periods.length) return `${WEATHER_TITLE}<p class="muted">Weather is unavailable right now. Booking still works.</p>${NWS_LINK}`;
-    const first = periods[0];
+    if (!obs && !periods.length && !upcomingHours(data, 1).length) return `${WEATHER_TITLE}<p class="muted">Weather is unavailable right now. Booking still works.</p>${NWS_LINK}`;
+    const first = periods[0] || upcomingHours(data, 1)[0];
     const stamp = obs && new Date(obs.at);
     const recent = stamp && Date.now() - stamp.getTime() < 3 * 3600000;
     const temp = obs?.fahrenheit ?? first?.temperature;
@@ -597,11 +597,17 @@
     const daytime = data.is_day ?? first?.daytime ?? true;
     const meta = obs
       ? [`${recent ? "Now" : "Last report"} · Newport airport ${pacificClock(obs.at)} PT`, obs.wind_mph == null ? "" : `Wind ${obs.wind_mph} mph`]
-      : [`Forecast · ${first.name}`];
+      : [`Forecast · ${first.name || hourLabel(first.start)}`];
+    const hours = upcomingHours(data, 24);
     return `${WEATHER_TITLE}
       <div class="wx-now">${weatherArt(summary, daytime, "lg")}
         <div><p class="wx-temp">${temp == null ? "—" : esc(temp)}°</p><p class="wx-desc">${esc(summary || "Conditions not reported")}</p>
         <p class="hint">${esc(meta.filter(Boolean).join(" · "))}</p></div></div>
+      ${hours.length ? `<h3 class="widget-title gap-top">Next 24 hours</h3><ul class="wx-forecast" aria-label="Hourly forecast">${hours.map((h) => `<li>
+        <span class="wx-name">${esc(hourLabel(h.start))}</span>${weatherArt(h.summary, h.daytime)}
+        <b>${esc(h.temperature)}°</b><span class="wx-rain-chance">${h.precip ? `${esc(h.precip)}%` : "&nbsp;"}</span>
+        <span class="sr-only">${esc(h.summary)}</span></li>`).join("")}</ul>` : ""}
+      <h3 class="widget-title gap-top">7-day forecast</h3>
       ${periods.length ? `<ul class="wx-forecast" aria-label="Forecast">${periods.map((p) => `<li>
         <span class="wx-name">${esc(p.name)}</span>${weatherArt(p.summary, p.daytime)}
         <b>${esc(p.temperature)}°</b><span class="wx-rain-chance">${p.precip ? `${esc(p.precip)}% rain` : "&nbsp;"}</span>
@@ -627,16 +633,30 @@
     return outlookRequest.then(() => outlook);
   }
 
-  // One slim strip under the top bar: now, the next forecast periods, and today's sun times.
+  // One slim strip under the top bar: now, today's sun, then the coming hours. Tap any tile for the full forecast.
   const shortPeriod = (name) => String(name).replace(/\b(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday)\b/, (d) => d.slice(0, 3))
     .replace(/ Night$/, " night").replace(/^This /, "");
+  const hourLabel = (iso) => new Date(iso).toLocaleTimeString(undefined, { timeZone: "America/Los_Angeles", hour: "numeric" });
+  const upcomingHours = (data, count) => (data?.hourly || []).filter((h) => Date.parse(h.start) > Date.now()).slice(0, count);
 
-  function sunTiles(light) {
+  // A small sky: the sun on its arc between sunrise (left) and sunset (right), with the times underneath.
+  function sunTile(light) {
     const rise = Date.parse(light.rise), set = Date.parse(light.set), now = Date.now();
-    const [label, value] = now < rise ? ["Sunrise in", span((rise - now) / 60000)]
-      : now < set ? ["Daylight left", span((set - now) / 60000)] : ["Daylight", span(light.minutes)];
-    return [["Sunrise", pacificClock(light.rise)], ["Sunset", pacificClock(light.set)], [label, value]]
-      .map(([name, time]) => `<div class="cond-tile cond-sun"><small>${esc(name)}</small><b>${esc(time)}</b></div>`).join("");
+    const up = now > rise && now < set;
+    const f = clamp((now - rise) / (set - rise), 0, 1);
+    const x = (60 - 50 * Math.cos(Math.PI * f)).toFixed(1), y = (40 - 30 * Math.sin(Math.PI * f)).toFixed(1);
+    const status = now < rise ? `Sunrise in ${span((rise - now) / 60000)}`
+      : up ? `${span((set - now) / 60000)} left` : `Set · ${span(light.minutes)} today`;
+    return `<div class="cond-tile cond-sun" data-action="weather" role="img"
+      aria-label="${esc(`Sunrise ${pacificClock(light.rise)}, sunset ${pacificClock(light.set)}. ${up ? `${span((set - now) / 60000)} of daylight left` : status}`)}">
+      <svg class="mini-arc" viewBox="0 0 120 46" aria-hidden="true">
+        <path class="sun-track" d="M10 40A50 30 0 0 1 110 40"/>
+        ${f > 0 ? `<path class="sun-done" d="M10 40A50 30 0 0 1 ${x} ${y}"/>` : ""}
+        <line class="sun-horizon" x1="2" y1="40" x2="118" y2="40"/>
+        <g class="wx-sun${up ? "" : " is-down"}"><circle cx="${x}" cy="${y}" r="6"/></g>
+      </svg>
+      <span class="mini-times" aria-hidden="true"><span>↑ ${esc(pacificClock(light.rise))}</span><b>${esc(status)}</b><span>↓ ${esc(pacificClock(light.set))}</span></span>
+    </div>`;
   }
 
   function renderConditionsBar() {
@@ -644,7 +664,8 @@
     const loaded = Date.now() < outlookExpires;
     const obs = outlook?.observation;
     const periods = outlook?.forecast?.filter((p) => Date.parse(p.end) > Date.now()) || [];
-    const first = periods[0];
+    const hours = upcomingHours(outlook, 12);
+    const first = periods[0] || hours[0];
     const temp = obs?.fahrenheit ?? first?.temperature;
     const summary = obs?.description || first?.summary || "";
     const known = loaded && (obs || first);
@@ -652,11 +673,13 @@
       ? `Newport weather now: ${temp == null ? "" : `${temp}°F, `}${summary}. Open the full forecast`
       : "Newport weather. Open the full forecast")}">${weatherArt(summary, outlook?.is_day ?? first?.daytime ?? true)}
       <span><b>${known && temp != null ? `${esc(temp)}°` : loaded ? "Weather" : "…"}</b><small>${esc(known ? summary : loaded ? "Unavailable" : "Loading")}</small></span></button>`;
-    const forecast = periods.slice(obs ? 0 : 1, 6).map((p) => `<div class="cond-tile"><small>${esc(shortPeriod(p.name))}</small>
-      ${weatherArt(p.summary, p.daytime)}<b>${esc(p.temperature)}°</b><small class="wx-rain-chance">${p.precip ? `${esc(p.precip)}%` : "&nbsp;"}</small>
-      <span class="sr-only">${esc(p.summary)}</span></div>`).join("");
+    const tile = (label, w) => `<div class="cond-tile" data-action="weather"><small>${esc(label)}</small>
+      ${weatherArt(w.summary, w.daytime)}<b>${esc(w.temperature)}°</b><small class="wx-rain-chance">${w.precip ? `${esc(w.precip)}%` : "&nbsp;"}</small>
+      <span class="sr-only">${esc(w.summary)}</span></div>`;
+    const ahead = hours.length ? hours.map((h) => tile(hourLabel(h.start), h)).join("")
+      : periods.slice(obs ? 0 : 1, 6).map((p) => tile(shortPeriod(p.name), p)).join("");
     const light = outlook?.daylight || (state.sheet && state.sheet.date === state.sheet.today ? state.sheet.daylight : null);
-    bar.innerHTML = `${now}${forecast}${light ? `<span class="cond-gap" aria-hidden="true"></span>${sunTiles(light)}` : ""}`;
+    bar.innerHTML = `${now}${light ? sunTile(light) : ""}${ahead ? `<span class="cond-gap" aria-hidden="true"></span>${ahead}` : ""}`;
   }
 
   function refreshOutlook() {
@@ -668,7 +691,8 @@
   }
 
   function openWeather() {
-    const sheet = state.view === "tee" ? state.sheet : null;
+    const sheet = state.view === "tee" && state.sheet ? state.sheet
+      : outlook?.daylight ? { daylight: outlook.daylight, date: state.today, today: state.today } : null;
     openSheet({
       title: "Newport conditions",
       body: `<article class="widget" id="golf-weather" aria-live="polite">${Date.now() < outlookExpires ? renderOutlook(outlook)
